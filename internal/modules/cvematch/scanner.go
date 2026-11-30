@@ -314,6 +314,23 @@ func productHasCVEs(in Input, lookup CacheLookup) bool {
 // product_key candidates we'll try against the NVD cache. The cache
 // stores keys as "vendor:product" (cpe-derived); our canonical names
 // are "human readable" so we try several variants.
+// genericBareStop are language / runtime / spec tokens that must NOT drive the
+// cross-vendor BARE lookup in CVELookup (bare "java" matching ANY "vendor:java").
+// They are ecosystem names, not products, so a bare match pairs a detected
+// language with wholly unrelated CVEs. The confirmed case: techdetect fingerprints
+// "Java" (CatLanguage, off an X-Powered-By: Servlet header) with a SERVLET-spec
+// version like 3.0; bare "java" then hit kubernetes:java (CVE-2020-8570, affected
+// <9.0.1) and 3.0<9.0.1 passed the range check — a false positive. The
+// VENDOR-QUALIFIED key (e.g. "python:python") is still emitted, so a real same-named
+// product (NVD cpe a:python:python, a:php:php) still matches; only the noisy
+// any-vendor bare match is dropped for these tokens.
+var genericBareStop = map[string]bool{
+	"java": true, "javascript": true, "ecmascript": true, "python": true,
+	"php": true, "ruby": true, "perl": true, "node": true, "nodejs": true,
+	"golang": true, "dotnet": true, "scala": true, "kotlin": true, "groovy": true,
+	"servlet": true, "jsp": true, "cgi": true, "asp": true, "aspx": true,
+}
+
 func candidateCacheKeys(canonical, raw string) []string {
 	// Lowercase + replace spaces with underscores or just take the last word.
 	c := strings.ToLower(canonical)
@@ -328,10 +345,14 @@ func candidateCacheKeys(canonical, raw string) []string {
 		// Single word product (nginx, openssh, php). vendor is often the same.
 		out = append(out, words[0]+":"+words[0])
 	}
-	// Always try just the product part as wildcard fallback.
+	// Always try just the product part as a cross-vendor (bare) fallback —
+	// EXCEPT for generic ecosystem tokens, where the bare match is pure noise
+	// (see genericBareStop). The vendor-qualified keys above still run.
 	rawLow := strings.ToLower(strings.TrimSpace(raw))
 	rawLow = strings.ReplaceAll(rawLow, " ", "_")
-	out = append(out, rawLow)
+	if !genericBareStop[rawLow] {
+		out = append(out, rawLow)
+	}
 	return out
 }
 

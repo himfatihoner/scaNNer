@@ -199,10 +199,11 @@ func (h *Handler) runTechDetect(scanID, workspaceID string, urls []string, opts 
 					continue
 				}
 				inputs = append(inputs, cvematch.Input{
-					Product: t.Name,
-					Version: t.Version,
-					URL:     tr.URL,
-					Source:  "techdetect",
+					Product:  t.Name,
+					Version:  t.Version,
+					URL:      tr.URL,
+					Source:   "techdetect",
+					Category: string(t.Category), // gates CVELookup's bare match (see cvematch.Input)
 					// Carry the request/response that fingerprinted this tech so a
 					// resulting CVE shows the evidencing exchange in its PoC. Bounded
 					// so N techs on one URL don't each persist a full 256 KB response.

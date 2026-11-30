@@ -18,6 +18,12 @@ type Input struct {
 	Version string `json:"version,omitempty"`
 	URL     string `json:"url,omitempty"`    // source target URL (techdetect)
 	Source  string `json:"source,omitempty"` // "techdetect", "manual", "portservice"
+	// Category is techdetect's class for this tech ("Language", "Web Server", …).
+	// A generic ECOSYSTEM category (Language) must not drive CVELookup's bare
+	// cross-vendor match: a detected language token (java, php) would otherwise
+	// pair with any "vendor:<token>" CVE (e.g. java → kubernetes:java). Empty for
+	// manual/portservice input, which relies on genericBareStop instead.
+	Category string `json:"category,omitempty"`
 	// RawRequest/RawResponse carry the HTTP exchange that detected the product
 	// (tech-detection). Embedded into every Match built from this input so a CVE
 	// matched off a detected technology can show, in its PoC, the exact request
@@ -224,9 +230,16 @@ func matchInputCombined(in Input, lookup CacheLookup) []Match {
 		}
 		if canonical != "" {
 			seenKeys := map[string]bool{}
+			// A Language-category detection (java/php/python…) matches only
+			// vendor-qualified keys, never the cross-vendor bare component —
+			// see cvematch.Input.Category + the CVE-2020-8570 false positive.
+			suppressBare := isEcosystemCategory(in.Category)
 			// Direct lookup by canonical product (treated as the second
 			// half of vendor:product, which is what most CPEs use).
 			for _, key := range candidateCacheKeys(canonical, in.Product) {
+				if suppressBare && !strings.Contains(key, ":") {
+					continue
+				}
 				if seenKeys[key] {
 					continue
 				}
@@ -329,6 +342,14 @@ var genericBareStop = map[string]bool{
 	"php": true, "ruby": true, "perl": true, "node": true, "nodejs": true,
 	"golang": true, "dotnet": true, "scala": true, "kotlin": true, "groovy": true,
 	"servlet": true, "jsp": true, "cgi": true, "asp": true, "aspx": true,
+}
+
+// isEcosystemCategory reports whether a techdetect category names a generic
+// ecosystem/language whose bare token must not drive CVELookup's cross-vendor
+// match. Generalizes genericBareStop: ANY language detection (not just the
+// listed tokens) is vendor-qualified-only, so a future language can't regress.
+func isEcosystemCategory(cat string) bool {
+	return cat == "Language" // techdetect CatLanguage: java, php, python, ruby…
 }
 
 func candidateCacheKeys(canonical, raw string) []string {

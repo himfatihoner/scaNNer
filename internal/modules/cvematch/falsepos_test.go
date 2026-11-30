@@ -74,3 +74,24 @@ func TestMatchInputJavaServletNoFalsePositive(t *testing.T) {
 		t.Errorf("Python/2.0 should still match python:python, got %+v", ms)
 	}
 }
+
+// TestLanguageCategorySuppressesBareMatch proves the CATEGORY gate catches a
+// language that is NOT in genericBareStop — so a future/unlisted language can't
+// reintroduce the cross-vendor bare false positive.
+func TestLanguageCategorySuppressesBareMatch(t *testing.T) {
+	lookup := func(key string) []CacheCVE {
+		if key == "elixir" { // bare cross-vendor key (elixir is NOT in genericBareStop)
+			return []CacheCVE{{CVEID: "CVE-TEST-ELIXIR", ProductKey: "somevendor:elixir", VersionHi: "9.0", HiInc: false, Severity: "HIGH", CVSS: 7.5}}
+		}
+		return nil
+	}
+	// Control: with no category, the bare match fires (proves the fake lookup works).
+	if ms := matchInputCombined(Input{Product: "Elixir", Version: "1.0"}, lookup); len(ms) != 1 {
+		t.Fatalf("control: Elixir with no category should bare-match, got %d", len(ms))
+	}
+	// With Category=Language the bare match is suppressed even though "elixir"
+	// is not in the token denylist.
+	if ms := matchInputCombined(Input{Product: "Elixir", Version: "1.0", Category: "Language"}, lookup); len(ms) != 0 {
+		t.Errorf("Elixir/Language should NOT bare-match (category gate), got %d: %+v", len(ms), ms)
+	}
+}

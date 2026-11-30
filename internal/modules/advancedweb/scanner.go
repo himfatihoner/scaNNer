@@ -979,10 +979,11 @@ func Scan(cfg Config, opts *shared.HTTPOptions, concurrency int, cveLookup CVELo
 				}
 				seenInput[key] = len(inputs)
 				inputs = append(inputs, cvematch.Input{
-					Product: t.Name,
-					Version: t.Version,
-					URL:     tr.URL,
-					Source:  "techdetect",
+					Product:  t.Name,
+					Version:  t.Version,
+					URL:      tr.URL,
+					Source:   "techdetect",
+					Category: string(t.Category), // gates CVELookup's bare match (see cvematch.Input)
 					// The request/response that fingerprinted this tech, so a CVE
 					// matched off it shows the evidencing exchange in its PoC.
 					// Bounded so N techs on one URL don't each persist a 256 KB body.

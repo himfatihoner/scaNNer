@@ -22,7 +22,7 @@ import (
 // InfoFinding is one deduped info-severity finding across all of a workspace's
 // scans, with the set of hosts it appeared on.
 type InfoFinding struct {
-	ID          string   // "INF-"+sha1(lower(title)) — stable key for /info/detail
+	ID          string // "INF-"+sha1(lower(title)) — stable key for /info/detail
 	Title       string
 	Severity    string   // always "INFO"
 	Module      string   // representative source module
@@ -202,7 +202,10 @@ func (h *Handler) Info(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data["HasRunning"] = hasRunning
-	h.render(w, "layout", data)
+	// renderResults serves just the "info_inner" fragment on ?partial=1 (the
+	// page's gentle build-poller swaps that into #infoContent instead of doing a
+	// full-page reload), and the whole layout otherwise.
+	h.renderResults(w, r, "info_inner", data)
 }
 
 // InfoDetail serves one deduped finding's detail fragment (host list + details),

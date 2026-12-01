@@ -4,6 +4,69 @@
     <p class="text-sm text-dark-400 mt-1">{{T "Informational findings (technology/version disclosures, benign exposures, panels) from Nuclei and other tools — one row per distinct finding. Click a row to see which targets have it and the details."}}</p>
 </div>
 
+<div id="infoContent">{{template "info_inner" .}}</div>
+<script>
+function toggleInfoDetail(e, row){
+    if(e && e.target && e.target.closest('a,input,button,summary,details,label')) return;
+    var id = row.getAttribute('data-row-pair');
+    var esc = (window.CSS && CSS.escape) ? CSS.escape(id) : id;
+    var detail = document.querySelector('tr.info-detail[data-row-follow="'+esc+'"]');
+    if(!detail) return;
+    detail.classList.toggle('hidden');
+    var caret = row.querySelector('.info-caret');
+    if(caret) caret.style.transform = detail.classList.contains('hidden') ? '' : 'rotate(90deg)';
+    var body = detail.querySelector('.info-detail-body');
+    if(body && body.getAttribute('data-loaded') === '0' && !detail.classList.contains('hidden')){
+        body.setAttribute('data-loaded','1');
+        fetch('/info/detail?id='+encodeURIComponent(id), {credentials:'same-origin'})
+            .then(function(r){ return r.ok ? r.text() : Promise.reject(r.status); })
+            .then(function(html){ body.innerHTML = html; })
+            .catch(function(){ body.setAttribute('data-loaded','0'); body.textContent = '—'; });
+    }
+}
+function applyInfoFilter(){
+    var q=(document.getElementById('infoSearch').value||'').toLowerCase().trim();
+    var tb=document.getElementById('infoTbody'); if(!tb) return;
+    var rows=Array.prototype.slice.call(tb.querySelectorAll('.info-row'));
+    var vis=0;
+    rows.forEach(function(row){
+        var s=(row.getAttribute('data-search')||'').toLowerCase();
+        var show=!q||s.indexOf(q)!==-1;
+        row.style.display=show?'':'none'; if(show)vis++;
+        var pair=row.getAttribute('data-row-pair');
+        var d=document.querySelector('tr.info-detail[data-row-follow="'+((window.CSS&&CSS.escape)?CSS.escape(pair):pair)+'"]');
+        if(d) d.style.display=show?'':'none';
+    });
+    var c=document.getElementById('infoResultCount'); if(c) c.textContent=vis;
+}
+// If the info index is still building for the current scans, gently pull the
+// refreshed list INTO #infoContent (a CONTENT swap, not a full-page reload) and
+// STOP once it is ready — or after a few tries, so a running scan whose
+// fingerprint keeps shifting can't spin this forever (its newer info shows on the
+// next manual visit, by design). Replaces the old 5s location.reload() loop that
+// reloaded the whole page over and over while any scan was active.
+(function(){
+    var tries = 0, MAX = 5;
+    function ready(){ var st=document.getElementById('infoState'); return !st || st.getAttribute('data-ready')==='1'; }
+    function poll(){
+        if(ready() || tries++ >= MAX) return;
+        var s=document.getElementById('infoSearch'), q=s?s.value:'', focused=s&&document.activeElement===s;
+        fetch(location.pathname+'?partial=1&_='+Date.now(), {credentials:'same-origin', headers:{'X-Partial':'1'}})
+            .then(function(r){ return r.ok ? r.text() : Promise.reject(r.status); })
+            .then(function(html){
+                var box=document.getElementById('infoContent'); if(box) box.innerHTML=html;
+                var s2=document.getElementById('infoSearch'); if(s2){ s2.value=q; if(focused) s2.focus(); }
+                if(typeof applyInfoFilter==='function') applyInfoFilter();
+                setTimeout(poll, 12000);
+            })
+            .catch(function(){ setTimeout(poll, 12000); });
+    }
+    if(!ready()) setTimeout(poll, 4000);
+})();
+</script>
+{{end}}
+
+{{define "info_inner"}}
 <span id="infoState" data-ready="{{if .InfoReady}}1{{else}}0{{end}}" data-running="{{if .HasRunning}}1{{else}}0{{end}}" hidden></span>
 
 {{if not .InfoReady}}
@@ -52,47 +115,4 @@
 </div>
 {{end}}
 
-<script>
-function toggleInfoDetail(e, row){
-    if(e && e.target && e.target.closest('a,input,button,summary,details,label')) return;
-    var id = row.getAttribute('data-row-pair');
-    var esc = (window.CSS && CSS.escape) ? CSS.escape(id) : id;
-    var detail = document.querySelector('tr.info-detail[data-row-follow="'+esc+'"]');
-    if(!detail) return;
-    detail.classList.toggle('hidden');
-    var caret = row.querySelector('.info-caret');
-    if(caret) caret.style.transform = detail.classList.contains('hidden') ? '' : 'rotate(90deg)';
-    var body = detail.querySelector('.info-detail-body');
-    if(body && body.getAttribute('data-loaded') === '0' && !detail.classList.contains('hidden')){
-        body.setAttribute('data-loaded','1');
-        fetch('/info/detail?id='+encodeURIComponent(id), {credentials:'same-origin'})
-            .then(function(r){ return r.ok ? r.text() : Promise.reject(r.status); })
-            .then(function(html){ body.innerHTML = html; })
-            .catch(function(){ body.setAttribute('data-loaded','0'); body.textContent = '—'; });
-    }
-}
-function applyInfoFilter(){
-    var q=(document.getElementById('infoSearch').value||'').toLowerCase().trim();
-    var tb=document.getElementById('infoTbody'); if(!tb) return;
-    var rows=Array.prototype.slice.call(tb.querySelectorAll('.info-row'));
-    var vis=0;
-    rows.forEach(function(row){
-        var s=(row.getAttribute('data-search')||'').toLowerCase();
-        var show=!q||s.indexOf(q)!==-1;
-        row.style.display=show?'':'none'; if(show)vis++;
-        var pair=row.getAttribute('data-row-pair');
-        var d=document.querySelector('tr.info-detail[data-row-follow="'+((window.CSS&&CSS.escape)?CSS.escape(pair):pair)+'"]');
-        if(d) d.style.display=show?'':'none';
-    });
-    var c=document.getElementById('infoResultCount'); if(c) c.textContent=vis;
-}
-// Reload only while the index is still BUILDING (not ready) — once built it stays;
-// a running scan's new info surfaces on the next manual refresh.
-document.addEventListener('DOMContentLoaded', function(){
-    var st=document.getElementById('infoState');
-    if(st && st.getAttribute('data-ready')!=='1'){
-        setTimeout(function(){ location.reload(); }, 5000);
-    }
-});
-</script>
 {{end}}

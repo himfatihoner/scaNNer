@@ -1446,6 +1446,12 @@ func (d *DB) ResetWorkspace(workspaceID string) (scans, targets, lists int) {
 	} else {
 		return
 	}
+	// Schedules are workspace-scoped too; a reset that left them behind would keep
+	// firing scans into the freshly-cleared workspace (results "reappearing from
+	// nowhere"). Part of the same atomic tx.
+	if _, err := tx.Exec(`DELETE FROM scheduled_scans WHERE workspace_id = ?`, workspaceID); err != nil {
+		return
+	}
 	commit = true
 	return
 }
@@ -1731,10 +1737,16 @@ func (d *DB) UpdateScheduledScan(s *models.ScheduledScan) error {
 	return err
 }
 
-// DeleteScheduledScan removes a schedule permanently.
-func (d *DB) DeleteScheduledScan(id string) error {
-	_, err := d.Exec(`DELETE FROM scheduled_scans WHERE id = ?`, id)
-	return err
+// DeleteScheduledScan removes a schedule permanently, scoped to its workspace.
+// Returns rows affected so the caller can distinguish a real delete from a
+// wrong-workspace / already-gone no-op (which otherwise looked like a dead button).
+func (d *DB) DeleteScheduledScan(id, workspaceID string) (int64, error) {
+	res, err := d.Exec(`DELETE FROM scheduled_scans WHERE id = ? AND workspace_id = ?`, id, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 // SetScheduleEnabled pauses (false) or resumes (true) a schedule; resuming

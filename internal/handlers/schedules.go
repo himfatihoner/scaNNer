@@ -65,6 +65,9 @@ func (h *Handler) SchedulesPage(w http.ResponseWriter, r *http.Request) {
 	data := h.baseData(r, i18n.T(lang, "Schedules"), "schedules")
 	data["Schedules"] = rows
 	data["ServerNow"] = time.Now().Format("2006-01-02 15:04:05")
+	if r.URL.Query().Get("error") == "delete_failed" {
+		data["ScheduleError"] = i18n.T(lang, "Could not delete that schedule — it may belong to another workspace or was already removed. Nothing was changed.")
+	}
 	h.render(w, "layout", data)
 }
 
@@ -128,6 +131,15 @@ func (h *Handler) ScheduleCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.CreatedAt = existing.CreatedAt
+		// The edit form has no pause/enable control (ScheduleToggle is the only
+		// place that flips it), so Save must NOT silently resurrect a schedule the
+		// operator paused. Carry the existing enabled state; when it's paused, keep
+		// its stored next_run too (the recompute above is for an enabled edit /
+		// explicit Resume only). An ENABLED edit still re-arms with the new timing.
+		s.Enabled = existing.Enabled
+		if !existing.Enabled {
+			s.NextRunAt = existing.NextRunAt
+		}
 		if err := h.db.UpdateScheduledScan(s); err != nil {
 			h.renderScheduleForm(w, r, s, err.Error())
 			return
@@ -193,12 +205,34 @@ func (h *Handler) ScheduleRunNow(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, resultsURL(s.Module, scan.ID), http.StatusSeeOther)
 }
 
-// ScheduleDelete removes a schedule.
+// ScheduleDelete removes a schedule AND stops its in-flight launched scan, so one
+// action ends the whole series. Deleting is workspace-scoped and surfaces a visible
+// error when nothing matched (wrong workspace / already gone / DB error) instead of
+// a silent no-op that looks like a dead button.
 func (h *Handler) ScheduleDelete(w http.ResponseWriter, r *http.Request) {
 	ws := h.activeWorkspace(r)
-	s, err := h.db.GetScheduledScan(r.FormValue("id"))
-	if err == nil && s != nil && ws != nil && s.WorkspaceID == ws.ID {
-		h.db.DeleteScheduledScan(s.ID)
+	if ws == nil {
+		http.Redirect(w, r, "/schedules", http.StatusSeeOther)
+		return
+	}
+	id := strings.TrimSpace(r.FormValue("id"))
+	// If the schedule's last-launched scan is still running, cancel it too —
+	// otherwise a recurring schedule's running occurrence keeps going and the
+	// operator thinks the series "won't stop". Status-guarded so a finished or
+	// unrelated scan is never touched.
+	if s, gerr := h.db.GetScheduledScan(id); gerr == nil && s != nil && s.WorkspaceID == ws.ID && s.LastScanID != "" {
+		if prev, perr := h.db.GetScan(s.LastScanID); perr == nil && prev != nil {
+			switch prev.Status {
+			case models.ScanRunning, models.ScanPending, models.ScanPaused, models.ScanQueued:
+				h.scanMgr.Cancel(s.LastScanID)
+				h.db.MarkScanError(s.LastScanID, "Scan stopped — schedule deleted")
+			}
+		}
+	}
+	n, derr := h.db.DeleteScheduledScan(id, ws.ID)
+	if derr != nil || n == 0 {
+		http.Redirect(w, r, "/schedules?error=delete_failed", http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, "/schedules", http.StatusSeeOther)
 }

@@ -7,6 +7,13 @@
     <p class="text-sm text-dark-400 mt-1">{{T "Scheduled scans run on the server clock — once at a set time, or repeating. Create one from any module's Schedule button."}}</p>
 </div>
 
+{{if .ScheduleError}}
+<div class="mb-5 flex items-start gap-3 bg-danger/5 border border-danger/30 rounded-xl px-4 py-3">
+    <svg class="w-5 h-5 text-danger shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 9v3.75m0 3.75h.008M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+    <p class="text-sm text-danger">{{.ScheduleError}}</p>
+</div>
+{{end}}
+
 {{if .Schedules}}
 <div class="bg-dark-900 border border-dark-800 rounded-xl overflow-hidden">
     <div class="overflow-x-auto">

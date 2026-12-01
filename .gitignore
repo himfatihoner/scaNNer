@@ -7,6 +7,12 @@
 /data/scanner.db
 /data/scanner.db-shm
 /data/scanner.db-wal
+# Per-box calibration profiles: written by the calibration harness (persistProfiles,
+# unconditionally, with non-deterministic map ordering), so tracking it made every
+# calibration run dirty the working tree and block the in-app updater. It is
+# machine-specific runtime state like the DB above; fresh installs fall back to the
+# embedded seed internal/capacity/profiles.json.
+/data/module_profiles.json
 *.db
 *.db-shm
 *.db-wal

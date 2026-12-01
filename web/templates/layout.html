@@ -447,6 +447,151 @@
             * { box-shadow: none !important; }
         }
     </style>
+    <!-- Reusable sortable-table helper. Bind by calling
+         bindSortableTable('#myTable') after the table is in the DOM.
+         Each <th data-sort-key="X" data-sort-type="number|string"> sorts
+         rows by their data-X attribute. Default: string.
+         Click = single-column sort, click again toggles direction.
+         Shift+Click = add as secondary/tertiary sort key (toggles dir
+         if already in the chain). Active columns show their rank
+         (1, 2, …) next to the arrow when more than one is active. -->
+    <script>
+    window.bindSortableTable = function(tableSel, opts) {
+        opts = opts || {};
+        var table = (typeof tableSel === 'string') ? document.querySelector(tableSel) : tableSel;
+        if (!table) return;
+        var tbody = table.querySelector('tbody');
+        if (!tbody) return;
+        var ths = table.querySelectorAll('thead th[data-sort-key]');
+
+        // Active sort chain. Each entry: {key, type, dir}. The chain is
+        // walked left-to-right when comparing rows, so [0] is primary,
+        // [1] secondary, etc. Compound sorts persist across re-clicks
+        // unless the user does a plain click on a fresh column (which
+        // resets to single-column).
+        var sortKeys = [];
+
+        function findIdx(key) {
+            for (var i = 0; i < sortKeys.length; i++) {
+                if (sortKeys[i].key === key) return i;
+            }
+            return -1;
+        }
+        function updateArrows() {
+            var multi = sortKeys.length > 1;
+            ths.forEach(function(t) {
+                var key = t.getAttribute('data-sort-key');
+                var idx = findIdx(key);
+                var arrow = t.querySelector('.sort-arrow');
+                if (!arrow) {
+                    arrow = document.createElement('span');
+                    arrow.className = 'sort-arrow ml-1 text-dark-500';
+                    t.appendChild(arrow);
+                }
+                if (idx >= 0) {
+                    var d = sortKeys[idx].dir;
+                    var rank = multi ? (idx + 1) + ' ' : '';
+                    arrow.textContent = rank + (d === 'asc' ? '▲' : '▼');
+                } else {
+                    arrow.textContent = '⇅';
+                }
+            });
+        }
+        function compareRows(a, b) {
+            for (var i = 0; i < sortKeys.length; i++) {
+                var sk = sortKeys[i];
+                var av = a.getAttribute('data-' + sk.key) || '';
+                var bv = b.getAttribute('data-' + sk.key) || '';
+                var c;
+                if (sk.type === 'number') {
+                    c = (parseFloat(av) || 0) - (parseFloat(bv) || 0);
+                } else {
+                    c = av.localeCompare(bv);
+                }
+                if (c !== 0) return sk.dir === 'asc' ? c : -c;
+            }
+            return 0;
+        }
+        // Some tables interleave detail rows after their parent (e.g. the
+        // expandable Advanced Host Scanner results). Detail rows wear a
+        // `sortable-skip` class and a `data-row-follow="<id>"` matching
+        // their parent's `data-row-pair`. We sort only the parent rows and
+        // re-thread their detail rows immediately afterwards.
+        function sortableRows() {
+            return Array.prototype.slice.call(tbody.querySelectorAll('tr'))
+                .filter(function(r) { return !r.classList.contains('sortable-skip'); });
+        }
+        function detailFor(parent) {
+            var pair = parent.getAttribute('data-row-pair');
+            if (!pair) return null;
+            return tbody.querySelector('tr.sortable-skip[data-row-follow="' + pair + '"]');
+        }
+        function applySorted(rows) {
+            rows.forEach(function(r) {
+                tbody.appendChild(r);
+                var d = detailFor(r);
+                if (d) tbody.appendChild(d);
+            });
+        }
+        function applyCurrentSort() {
+            if (sortKeys.length === 0) {
+                updateArrows();
+                return;
+            }
+            var rows = sortableRows();
+            rows.sort(compareRows);
+            applySorted(rows);
+            updateArrows();
+            if (typeof opts.onSort === 'function') {
+                // Back-compat: report primary key first as positional args,
+                // and the full chain as a third argument for new callers.
+                var primary = sortKeys[0];
+                opts.onSort(primary.key, primary.dir, sortKeys.slice());
+            }
+        }
+        ths.forEach(function(th) {
+            th.style.cursor = 'pointer';
+            th.classList.add('select-none');
+            th.title = (th.title ? th.title + ' · ' : '') + 'Click to sort · Shift+Click to add as secondary sort';
+            th.addEventListener('click', function(ev) {
+                var key = th.getAttribute('data-sort-key');
+                var type = th.getAttribute('data-sort-type') || 'string';
+                var idx = findIdx(key);
+                if (ev.shiftKey) {
+                    // Cumulative: toggle dir if already in chain, else append.
+                    if (idx >= 0) {
+                        sortKeys[idx].dir = sortKeys[idx].dir === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortKeys.push({key: key, type: type, dir: 'asc'});
+                    }
+                } else {
+                    // Plain click: single-column. Toggle dir if it's already
+                    // the *only* sort column, otherwise reset to just this one.
+                    if (sortKeys.length === 1 && idx === 0) {
+                        sortKeys[0].dir = sortKeys[0].dir === 'asc' ? 'desc' : 'asc';
+                    } else {
+                        sortKeys = [{key: key, type: type, dir: 'asc'}];
+                    }
+                }
+                applyCurrentSort();
+            });
+        });
+        // Initial: pick a default sort if requested via opts.defaultKey/dir.
+        if (opts.defaultKey) {
+            var initTh = table.querySelector('thead th[data-sort-key="' + opts.defaultKey + '"]');
+            if (initTh) {
+                sortKeys = [{
+                    key: opts.defaultKey,
+                    type: initTh.getAttribute('data-sort-type') || 'string',
+                    dir: opts.defaultDir || 'asc'
+                }];
+                applyCurrentSort();
+                return;
+            }
+        }
+        updateArrows();
+    };
+    </script>
 </head>
 <body class="h-full bg-dark-950 text-dark-200">
     <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:z-[100] focus:top-3 focus:left-3 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-accent-600 focus:text-white focus:text-sm focus:shadow-lg">{{T "Skip to content"}}</a>
@@ -725,151 +870,6 @@
     };
     </script>
 
-    <!-- Reusable sortable-table helper. Bind by calling
-         bindSortableTable('#myTable') after the table is in the DOM.
-         Each <th data-sort-key="X" data-sort-type="number|string"> sorts
-         rows by their data-X attribute. Default: string.
-         Click = single-column sort, click again toggles direction.
-         Shift+Click = add as secondary/tertiary sort key (toggles dir
-         if already in the chain). Active columns show their rank
-         (1, 2, …) next to the arrow when more than one is active. -->
-    <script>
-    window.bindSortableTable = function(tableSel, opts) {
-        opts = opts || {};
-        var table = (typeof tableSel === 'string') ? document.querySelector(tableSel) : tableSel;
-        if (!table) return;
-        var tbody = table.querySelector('tbody');
-        if (!tbody) return;
-        var ths = table.querySelectorAll('thead th[data-sort-key]');
-
-        // Active sort chain. Each entry: {key, type, dir}. The chain is
-        // walked left-to-right when comparing rows, so [0] is primary,
-        // [1] secondary, etc. Compound sorts persist across re-clicks
-        // unless the user does a plain click on a fresh column (which
-        // resets to single-column).
-        var sortKeys = [];
-
-        function findIdx(key) {
-            for (var i = 0; i < sortKeys.length; i++) {
-                if (sortKeys[i].key === key) return i;
-            }
-            return -1;
-        }
-        function updateArrows() {
-            var multi = sortKeys.length > 1;
-            ths.forEach(function(t) {
-                var key = t.getAttribute('data-sort-key');
-                var idx = findIdx(key);
-                var arrow = t.querySelector('.sort-arrow');
-                if (!arrow) {
-                    arrow = document.createElement('span');
-                    arrow.className = 'sort-arrow ml-1 text-dark-500';
-                    t.appendChild(arrow);
-                }
-                if (idx >= 0) {
-                    var d = sortKeys[idx].dir;
-                    var rank = multi ? (idx + 1) + ' ' : '';
-                    arrow.textContent = rank + (d === 'asc' ? '▲' : '▼');
-                } else {
-                    arrow.textContent = '⇅';
-                }
-            });
-        }
-        function compareRows(a, b) {
-            for (var i = 0; i < sortKeys.length; i++) {
-                var sk = sortKeys[i];
-                var av = a.getAttribute('data-' + sk.key) || '';
-                var bv = b.getAttribute('data-' + sk.key) || '';
-                var c;
-                if (sk.type === 'number') {
-                    c = (parseFloat(av) || 0) - (parseFloat(bv) || 0);
-                } else {
-                    c = av.localeCompare(bv);
-                }
-                if (c !== 0) return sk.dir === 'asc' ? c : -c;
-            }
-            return 0;
-        }
-        // Some tables interleave detail rows after their parent (e.g. the
-        // expandable Advanced Host Scanner results). Detail rows wear a
-        // `sortable-skip` class and a `data-row-follow="<id>"` matching
-        // their parent's `data-row-pair`. We sort only the parent rows and
-        // re-thread their detail rows immediately afterwards.
-        function sortableRows() {
-            return Array.prototype.slice.call(tbody.querySelectorAll('tr'))
-                .filter(function(r) { return !r.classList.contains('sortable-skip'); });
-        }
-        function detailFor(parent) {
-            var pair = parent.getAttribute('data-row-pair');
-            if (!pair) return null;
-            return tbody.querySelector('tr.sortable-skip[data-row-follow="' + pair + '"]');
-        }
-        function applySorted(rows) {
-            rows.forEach(function(r) {
-                tbody.appendChild(r);
-                var d = detailFor(r);
-                if (d) tbody.appendChild(d);
-            });
-        }
-        function applyCurrentSort() {
-            if (sortKeys.length === 0) {
-                updateArrows();
-                return;
-            }
-            var rows = sortableRows();
-            rows.sort(compareRows);
-            applySorted(rows);
-            updateArrows();
-            if (typeof opts.onSort === 'function') {
-                // Back-compat: report primary key first as positional args,
-                // and the full chain as a third argument for new callers.
-                var primary = sortKeys[0];
-                opts.onSort(primary.key, primary.dir, sortKeys.slice());
-            }
-        }
-        ths.forEach(function(th) {
-            th.style.cursor = 'pointer';
-            th.classList.add('select-none');
-            th.title = (th.title ? th.title + ' · ' : '') + 'Click to sort · Shift+Click to add as secondary sort';
-            th.addEventListener('click', function(ev) {
-                var key = th.getAttribute('data-sort-key');
-                var type = th.getAttribute('data-sort-type') || 'string';
-                var idx = findIdx(key);
-                if (ev.shiftKey) {
-                    // Cumulative: toggle dir if already in chain, else append.
-                    if (idx >= 0) {
-                        sortKeys[idx].dir = sortKeys[idx].dir === 'asc' ? 'desc' : 'asc';
-                    } else {
-                        sortKeys.push({key: key, type: type, dir: 'asc'});
-                    }
-                } else {
-                    // Plain click: single-column. Toggle dir if it's already
-                    // the *only* sort column, otherwise reset to just this one.
-                    if (sortKeys.length === 1 && idx === 0) {
-                        sortKeys[0].dir = sortKeys[0].dir === 'asc' ? 'desc' : 'asc';
-                    } else {
-                        sortKeys = [{key: key, type: type, dir: 'asc'}];
-                    }
-                }
-                applyCurrentSort();
-            });
-        });
-        // Initial: pick a default sort if requested via opts.defaultKey/dir.
-        if (opts.defaultKey) {
-            var initTh = table.querySelector('thead th[data-sort-key="' + opts.defaultKey + '"]');
-            if (initTh) {
-                sortKeys = [{
-                    key: opts.defaultKey,
-                    type: initTh.getAttribute('data-sort-type') || 'string',
-                    dir: opts.defaultDir || 'asc'
-                }];
-                applyCurrentSort();
-                return;
-            }
-        }
-        updateArrows();
-    };
-    </script>
     <script>
     // Live line/target counter for any targets input. Opt in by adding the
     // bare attribute  data-line-count  to a <textarea> or <input>; the script

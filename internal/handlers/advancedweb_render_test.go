@@ -146,4 +146,13 @@ func TestAdvancedWebStageRunningNoConsoleLeak(t *testing.T) {
 	if !strings.Contains(overview, nucleiLine) {
 		t.Error("overview unexpectedly lost its persisted console lines (test data not wired?)")
 	}
+	// The sortable-table helper MUST be defined in <head>, before any page body
+	// runs its (immediate) bindSortableTable IIFE — otherwise window.bindSortableTable
+	// is undefined when the call runs and column sorting silently never binds (the
+	// Advanced Host Scanner symptom: headers not clickable, no sort arrows).
+	hi := strings.Index(overview, "window.bindSortableTable")
+	hd := strings.Index(overview, "</head>")
+	if hi < 0 || hd < 0 || hi > hd {
+		t.Errorf("bindSortableTable must be defined in <head> (helperIdx=%d, headEndIdx=%d)", hi, hd)
+	}
 }

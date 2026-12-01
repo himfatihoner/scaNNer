@@ -90,3 +90,68 @@ func TestSetMeasuredOverridesLive(t *testing.T) {
 		t.Errorf("spider after SetMeasured = %d, want 100", got)
 	}
 }
+
+// --- RAM-based sizing (new memory-bound ceiling) ---
+
+func TestMemoryCeilingBinds(t *testing.T) {
+	// techdetect is cpu-bound at 15 on 8 cores (unchanged when RAM is ample).
+	l := baseLimits()
+	l.MemTotalBytes = 64 << 30 // 64 GiB → mem ceiling 0.5*65536/120=273 > 15, no bind
+	if got := Recommend("techdetect", l); got != 15 {
+		t.Errorf("techdetect @64GiB = %d, want 15 (RAM non-binding, still cpu-bound)", got)
+	}
+	// A small box: 2 GiB → mem ceiling 0.5*2048/120 = 8 < cpu 15, so RAM binds.
+	l.MemTotalBytes = 2 << 30
+	if got := Recommend("techdetect", l); got != 8 {
+		t.Errorf("techdetect @2GiB = %d, want 8 (RAM-bound)", got)
+	}
+	// sslscan on a 1 GiB box: mem 0.5*1024/40 = 12 < subprocess cap 20.
+	l = baseLimits()
+	l.MemTotalBytes = 1 << 30
+	if got := Recommend("sslscan", l); got != 12 {
+		t.Errorf("sslscan @1GiB = %d, want 12 (RAM-bound below the 20 cap)", got)
+	}
+	// MemTotalBytes 0 (unreadable / non-Linux) must not bind — matches the
+	// pre-RAM baseline so existing fixtures stay correct.
+	if got := Recommend("sslscan", baseLimits()); got != 20 {
+		t.Errorf("sslscan @unknown-RAM = %d, want 20 (memory doesn't bind)", got)
+	}
+}
+
+func TestProfileForBackfillsMemCoeff(t *testing.T) {
+	// Seeded (measured) profiles predate RAM sizing → coeff backfilled from class.
+	if got := ProfileFor("techdetect").MemMBPerConc; got != 120 {
+		t.Errorf("ProfileFor(techdetect).MemMBPerConc = %v, want 120 (cpu_heavy backfill)", got)
+	}
+	if got := ProfileFor("sslscan").MemMBPerConc; got != 40 {
+		t.Errorf("ProfileFor(sslscan).MemMBPerConc = %v, want 40 (socket_heavy backfill)", got)
+	}
+	// An unmeasured cpu_heavy module gets the coeff straight from classDefault.
+	if got := ProfileFor("wpscan").MemMBPerConc; got != 120 {
+		t.Errorf("ProfileFor(wpscan).MemMBPerConc = %v, want 120", got)
+	}
+	// socket_light has no memory ceiling.
+	if got := ProfileFor("secheaders").MemMBPerConc; got != 0 {
+		t.Errorf("ProfileFor(secheaders).MemMBPerConc = %v, want 0 (no mem ceiling)", got)
+	}
+}
+
+func TestReconcileDropsDeadModule(t *testing.T) {
+	// A profile for a module that no longer exists must be dropped on load, so
+	// Recommend never reads it and it falls out of MeasuredProfiles.
+	LoadOverrides([]Profile{
+		{Module: "graphqlscan", Class: ClassSocketLight, MaxSafe: 80}, // removed module
+		{Module: "wafdetect", Class: ClassSocketLight, PortsPerConc: 10, CPUFracPerConc: 0.02, MeasuredFin: 60, MaxSafe: 90, MinConc: 2},
+	})
+	if Measured("graphqlscan") {
+		t.Error("graphqlscan (dead module) must not be loaded as measured")
+	}
+	if !Measured("wafdetect") {
+		t.Error("a live module in the override set should still load")
+	}
+	for _, p := range MeasuredProfiles() {
+		if p.Module == "graphqlscan" {
+			t.Error("graphqlscan must be absent from MeasuredProfiles (self-cleans on persist)")
+		}
+	}
+}

@@ -68,7 +68,11 @@ func LoadOverrides(ps []Profile) {
 	ensureLoaded()
 	ovMu.Lock()
 	for _, p := range ps {
-		if p.Module == "" {
+		// Reconcile against the live module set: a profile persisted for a module
+		// that no longer exists (e.g. a removed `graphqlscan`) is dead weight that
+		// Recommend never reads — drop it so it also falls out of MeasuredProfiles
+		// and self-cleans from the data file on the next persist.
+		if p.Module == "" || !IsModule(p.Module) {
 			continue
 		}
 		p.Measured = true

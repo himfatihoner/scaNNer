@@ -40,13 +40,14 @@ const (
 type Profile struct {
 	Module         string    `json:"module"`
 	Class          ExecClass `json:"class"`
-	Dominant       string    `json:"dominant_resource"`     // ports|cpu|fd|none (informational)
-	PortsPerConc   float64   `json:"ports_per_conc_unit"`   // ephemeral ports held per concurrency unit (steady state)
+	Dominant       string    `json:"dominant_resource"`      // ports|cpu|fd|none (informational)
+	PortsPerConc   float64   `json:"ports_per_conc_unit"`    // ephemeral ports held per concurrency unit (steady state)
 	CPUFracPerConc float64   `json:"cpu_frac_per_conc_unit"` // fraction of one core per concurrency unit
-	FDsPerConc     float64   `json:"fds_per_conc_unit"`     // open fds per concurrency unit
-	MeasuredFin    int       `json:"measured_fin_timeout"`  // tcp_fin_timeout at measurement (L0); scales the port ceiling
-	OptimalConc    int       `json:"measured_optimal_conc"` // the knee found during profiling (informational)
-	MaxSafe        int       `json:"max_safe_conc"`         // hard ceiling the formula may only LOWER
+	FDsPerConc     float64   `json:"fds_per_conc_unit"`      // open fds per concurrency unit
+	MemMBPerConc   float64   `json:"mem_mb_per_conc_unit"`   // resident MB per concurrency unit (0 = memory doesn't bind)
+	MeasuredFin    int       `json:"measured_fin_timeout"`   // tcp_fin_timeout at measurement (L0); scales the port ceiling
+	OptimalConc    int       `json:"measured_optimal_conc"`  // the knee found during profiling (informational)
+	MaxSafe        int       `json:"max_safe_conc"`          // hard ceiling the formula may only LOWER
 	MinConc        int       `json:"min_conc"`
 	Throughput     float64   `json:"throughput_at_optimal,omitempty"`
 	Measured       bool      `json:"measured"`
@@ -61,8 +62,9 @@ const (
 	safetyPort       = 0.70
 	defaultCPUBudget = 0.75 // fraction of cores the scanner may use; operator-overridable
 	safetyFD         = 0.60
-	globalPortM      = 2.0 // expected concurrent port-consuming modules
-	baseFin          = 60  // fallback baseline tcp_fin_timeout when a profile omits MeasuredFin
+	safetyMem        = 0.50 // fraction of TOTAL RAM one module's concurrency may plan to use (the memory governor is the dynamic backstop)
+	globalPortM      = 2.0  // expected concurrent port-consuming modules
+	baseFin          = 60   // fallback baseline tcp_fin_timeout when a profile omits MeasuredFin
 	portFallbck      = 28000
 )
 
@@ -94,7 +96,7 @@ var moduleClass = map[string]ExecClass{
 	"spider": ClassSocketLight, "direnum": ClassSocketLight, "secheaders": ClassSocketLight,
 	"paramdisc": ClassSocketLight, "httpmethods": ClassSocketLight, "wafdetect": ClassSocketLight,
 	"corsscan": ClassSocketLight, "openredirect": ClassSocketLight, "sstiscan": ClassSocketLight,
-	"authtest": ClassSocketLight,
+	"authtest":    ClassSocketLight,
 	"cachepoison": ClassSocketLight, "httpxfind": ClassSocketLight, "advancedweb": ClassSocketLight,
 	// subprocess-per-host, socket/port heavy
 	"sslscan": ClassSocketHeavy,
@@ -119,9 +121,9 @@ var moduleClass = map[string]ExecClass{
 func classDefault(class ExecClass) Profile {
 	switch class {
 	case ClassSocketHeavy:
-		return Profile{Class: class, Dominant: "ports", PortsPerConc: 47.5, CPUFracPerConc: 0.05, MeasuredFin: baseFin, MaxSafe: 20, MinConc: 1}
+		return Profile{Class: class, Dominant: "ports", PortsPerConc: 47.5, CPUFracPerConc: 0.05, MemMBPerConc: 40, MeasuredFin: baseFin, MaxSafe: 20, MinConc: 1}
 	case ClassCPUHeavy:
-		return Profile{Class: class, Dominant: "cpu", PortsPerConc: 7, CPUFracPerConc: 0.40, MeasuredFin: baseFin, MaxSafe: 20, MinConc: 1}
+		return Profile{Class: class, Dominant: "cpu", PortsPerConc: 7, CPUFracPerConc: 0.40, MemMBPerConc: 120, MeasuredFin: baseFin, MaxSafe: 20, MinConc: 1}
 	case ClassNetScan:
 		return Profile{Class: class, Dominant: "cpu", CPUFracPerConc: 0.20, MaxSafe: 16, MinConc: 1}
 	case ClassToolRate:
@@ -141,6 +143,12 @@ func ProfileFor(module string) Profile {
 	if p, ok := measuredProfile(module); ok {
 		if p.MinConc <= 0 {
 			p.MinConc = 1
+		}
+		// Backfill the RAM coefficient for profiles measured before RAM sizing
+		// existed (the seeded sslscan/techdetect have no mem_mb_per_conc_unit),
+		// so the memory ceiling applies to them too. Inherits the class default.
+		if p.MemMBPerConc == 0 {
+			p.MemMBPerConc = classDefault(p.Class).MemMBPerConc
 		}
 		return p
 	}
@@ -266,6 +274,18 @@ func recommendFor(p Profile, l sysmon.Limits) int {
 	// FD-bound ceiling.
 	if p.FDsPerConc > 0 && l.NoFile > 0 {
 		if c := int(safetyFD * float64(l.NoFile) / p.FDsPerConc); c < best {
+			best = c
+		}
+	}
+
+	// MEM-bound ceiling off TOTAL RAM (a static planning ceiling). The memory
+	// governor (handlers/memgov.go) owns dynamic AVAILABLE-RAM pressure and
+	// aborts reactively, so the two operate on different axes and never
+	// double-count — this just keeps a memory-heavy module from being SIZED
+	// beyond what a small box can hold in the first place.
+	if p.MemMBPerConc > 0 && l.MemTotalBytes > 0 {
+		totalMB := float64(l.MemTotalBytes) / (1 << 20)
+		if c := int(safetyMem * totalMB / p.MemMBPerConc); c < best {
 			best = c
 		}
 	}

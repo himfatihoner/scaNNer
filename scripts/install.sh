@@ -45,8 +45,20 @@ PORT_LO="${PORT_LO:-10000}"        # net.ipv4.ip_local_port_range (low)
 PORT_HI="${PORT_HI:-65535}"        # net.ipv4.ip_local_port_range (high)
 FIN_TIMEOUT="${FIN_TIMEOUT:-15}"   # net.ipv4.tcp_fin_timeout (seconds)
 TW_REUSE="${TW_REUSE:-1}"          # net.ipv4.tcp_tw_reuse (0..2)
-CONNTRACK_MAX="${CONNTRACK_MAX:-262144}"  # net.netfilter.nf_conntrack_max
-TW_BUCKETS="${TW_BUCKETS:-262144}"        # net.ipv4.tcp_max_tw_buckets
+# conntrack_max / tw_buckets default to a RAM-scaled size (~64 tracked
+# connections per MB of RAM), floored at the historical 262144 and capped at
+# 4194304 — the SAME formula as the app's computeOptimalTuning, so a fresh
+# install and Settings -> Optimization ("Fast re-optimize") agree. Still
+# env-overridable (e.g. CONNTRACK_MAX=1000000 scripts/install.sh).
+_ram_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+_ct_default=262144
+if [ "${_ram_mb:-0}" -gt 0 ]; then
+  _ct_default=$(( _ram_mb * 64 ))
+  [ "$_ct_default" -lt 262144 ]  && _ct_default=262144
+  [ "$_ct_default" -gt 4194304 ] && _ct_default=4194304
+fi
+CONNTRACK_MAX="${CONNTRACK_MAX:-$_ct_default}"  # net.netfilter.nf_conntrack_max
+TW_BUCKETS="${TW_BUCKETS:-$_ct_default}"        # net.ipv4.tcp_max_tw_buckets
 
 NOFILE_LIMIT=1048576               # open-file limit for the service + login shell
 

@@ -40,7 +40,7 @@ type SocketStates struct {
 // port / load / conntrack figures are machine-wide; Threads / FDsOpen /
 // ChildProcs are scoped to the scanner process tree.
 type Snapshot struct {
-	Ephemeral     int          // TCP sockets whose LOCAL port is in the ephemeral range (machine-wide)
+	Ephemeral int // TCP sockets whose LOCAL port is in the ephemeral range (machine-wide)
 	// EphemeralScanner / EphemeralOther split the ephemeral-port holders by the
 	// process that owns the socket: those owned by the scaNNer process tree
 	// (scanner + spawned tools: nmap, whatweb, nuclei, …) vs those owned by any
@@ -48,13 +48,13 @@ type Snapshot struct {
 	// FIN_WAIT2, inode 0) count toward neither, so Scanner+Other <= Ephemeral.
 	EphemeralScanner int
 	EphemeralOther   int
-	States        SocketStates // machine-wide TCP socket-state histogram
-	Load1         float64      // 1-minute load average
-	CPUBusyFrac   float64      // 0..1 busy across all cores since the previous Sample (0 on first call)
-	Threads       int          // threads in this (scanner) process
-	FDsOpen       int          // open file descriptors in this process
-	ChildProcs    int          // direct child processes of this process (spawned tools)
-	ConntrackUsed int          // nf_conntrack_count (0 if the module is absent)
+	States           SocketStates // machine-wide TCP socket-state histogram
+	Load1            float64      // 1-minute load average
+	CPUBusyFrac      float64      // 0..1 busy across all cores since the previous Sample (0 on first call)
+	Threads          int          // threads in this (scanner) process
+	FDsOpen          int          // open file descriptors in this process
+	ChildProcs       int          // direct child processes of this process (spawned tools)
+	ConntrackUsed    int          // nf_conntrack_count (0 if the module is absent)
 }
 
 // MemStat is one instantaneous memory reading: machine-wide total/available
@@ -122,13 +122,14 @@ func parseFirstInt64(s string) int64 {
 
 // Limits are the system network/resource ceilings — the capacity formula's L1.
 type Limits struct {
-	PortRangeLo  int    // net.ipv4.ip_local_port_range low
-	PortRangeHi  int    // net.ipv4.ip_local_port_range high
-	FinTimeout   int    // net.ipv4.tcp_fin_timeout (seconds)
-	TWReuse      int    // net.ipv4.tcp_tw_reuse (0/1/2)
-	ConntrackMax int    // net.netfilter.nf_conntrack_max (0 = no conntrack module)
-	NoFile       uint64 // RLIMIT_NOFILE soft limit
-	Cores        int    // logical CPUs (runtime.NumCPU)
+	PortRangeLo   int    // net.ipv4.ip_local_port_range low
+	PortRangeHi   int    // net.ipv4.ip_local_port_range high
+	FinTimeout    int    // net.ipv4.tcp_fin_timeout (seconds)
+	TWReuse       int    // net.ipv4.tcp_tw_reuse (0/1/2)
+	ConntrackMax  int    // net.netfilter.nf_conntrack_max (0 = no conntrack module)
+	NoFile        uint64 // RLIMIT_NOFILE soft limit
+	Cores         int    // logical CPUs (runtime.NumCPU)
+	MemTotalBytes int64  // MemTotal — physical RAM; a static planning ceiling for the capacity formula (0 = unreadable/non-Linux → memory doesn't bind)
 }
 
 // UsablePorts is the size of the ephemeral port range (0 if unreadable).
@@ -138,6 +139,9 @@ func (l Limits) UsablePorts() int {
 	}
 	return 0
 }
+
+// MemTotalMB is physical RAM in MiB (0 if unreadable).
+func (l Limits) MemTotalMB() int64 { return l.MemTotalBytes >> 20 }
 
 // PortUsage returns ephemeral ports in use as a fraction 0..1 of the range.
 func (s Snapshot) PortUsage(l Limits) float64 {

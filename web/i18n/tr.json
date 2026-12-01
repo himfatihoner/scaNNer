@@ -3152,5 +3152,18 @@
   "Min total length": "Min toplam uzunluk",
   "Max total length": "Maks toplam uzunluk",
   "Unknown positions — character set": "Bilinmeyen konumlar — karakter kümesi",
-  "Example: known \"test\", length 8 → tries ?l?l?l?ltest, ?l?l?ltest?l, … test?l?l?l?l. Keep the length range tight — each extra length and position multiplies the work.": "Örnek: bilinen \"test\", uzunluk 8 → ?l?l?l?ltest, ?l?l?ltest?l, … test?l?l?l?l dener. Uzunluk aralığını dar tut — her ek uzunluk ve konum işi katlar."
+  "Example: known \"test\", length 8 → tries ?l?l?l?ltest, ?l?l?ltest?l, … test?l?l?l?l. Keep the length range tight — each extra length and position multiplies the work.": "Örnek: bilinen \"test\", uzunluk 8 → ?l?l?l?ltest, ?l?l?ltest?l, … test?l?l?l?l dener. Uzunluk aralığını dar tut — her ek uzunluk ve konum işi katlar.",
+  "Optimization": "Optimizasyon",
+  "Re-run the per-machine scan optimization from here after upgrading server resources — no re-install needed. Concurrency is sized from live CPU, RAM, ephemeral ports and file-descriptor limits.": "Sunucu kaynaklarını yükselttikten sonra makineye özel tarama optimizasyonunu buradan yeniden çalıştır — yeniden kuruluma gerek yok. Eşzamanlılık; canlı CPU, RAM, geçici portlar ve dosya tanımlayıcı limitlerinden boyutlandırılır.",
+  "Fast re-optimize": "Hızlı yeniden-optimize",
+  "Re-detect CPU/RAM/ports, re-apply the optimal kernel tuning, and recompute every module's concurrency. Takes seconds and sends no scan traffic.": "CPU/RAM/portları yeniden algıla, optimal çekirdek ayarını yeniden uygula ve her modülün eşzamanlılığını yeniden hesapla. Saniyeler sürer ve tarama trafiği göndermez.",
+  "Re-optimize now": "Şimdi yeniden-optimize et",
+  "The re-tune helper is not installed — run scripts/install.sh first (see Network Tuning above).": "Yeniden-ayar yardımcısı kurulu değil — önce scripts/install.sh çalıştır (yukarıdaki Ağ Ayarı'na bak).",
+  "re-optimizing…": "yeniden optimize ediliyor…",
+  "Deep calibration": "Derin kalibrasyon",
+  "sends real scans": "gerçek tarama gönderir",
+  "Measures each module's most efficient concurrency by running real scans against the active workspace's targets. Most accurate, but takes tens of minutes and generates real traffic.": "Aktif workspace'in hedeflerine gerçek taramalar çalıştırarak her modülün en verimli eşzamanlılığını ölçer. En doğru yöntem ama onlarca dakika sürer ve gerçek trafik üretir.",
+  "Start calibration": "Kalibrasyonu başlat",
+  "Needs at least 3 targets in the active workspace": "Aktif workspace'te en az 3 hedef gerekir",
+  "have": "mevcut"
 }

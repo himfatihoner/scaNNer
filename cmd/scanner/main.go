@@ -481,6 +481,10 @@ func main() {
 	http.HandleFunc("/settings/update/run", h.UpdateRun)
 	http.HandleFunc("/settings/update/status", h.UpdateStatus)
 	http.HandleFunc("/settings/update/cancel", h.UpdateCancel)
+	// Fast re-optimize: re-detect resources, re-apply optimal sysctls, recompute
+	// capacity. (Deep calibration reuses /monitor/calibrate above.)
+	http.HandleFunc("/settings/optimize/run", h.OptimizeRun)
+	http.HandleFunc("/settings/optimize/status", h.OptimizeStatus)
 	http.HandleFunc("/targets", h.Targets)
 	http.HandleFunc("/modules", h.Modules)
 	http.HandleFunc("/scans", h.Scans)

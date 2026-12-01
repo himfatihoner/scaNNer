@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -16,13 +17,81 @@ import (
 const scannerTunePath = "/usr/local/sbin/scanner-tune"
 
 // netTuneRec is the recommended sysctl target set surfaced in the Settings
-// "Network Tuning" panel — matches scripts/install.sh defaults.
+// "Network Tuning" panel and applied by "Fast re-optimize". The ephemeral-port
+// knobs are near-max constants; conntrack_max/tw_buckets are derived from RAM.
 type netTuneRec struct {
-	PortLo, PortHi, FinTimeout, TWReuse, ConntrackMax, TWBuckets int
+	PortLo       int `json:"port_lo"`
+	PortHi       int `json:"port_hi"`
+	FinTimeout   int `json:"fin_timeout"`
+	TWReuse      int `json:"tw_reuse"`
+	ConntrackMax int `json:"conntrack_max"`
+	TWBuckets    int `json:"tw_buckets"`
+}
+
+// Conntrack/tw-buckets sizing from RAM: ~64 tracked connections per MB, floored
+// at the historical install default and capped so a huge box can't request an
+// absurd table. All outputs stay inside scanner-tune's validation ranges.
+const (
+	conntrackPerMB = 64
+	conntrackFloor = 262144
+	conntrackCeil  = 4194304
+)
+
+// computeOptimalTuning derives the optimal sysctl target set for THIS machine:
+// a near-max ephemeral-port range + short fin_timeout (fixed, already optimal),
+// and RAM-scaled conntrack_max/tw_buckets. Replaces the old hard-coded set so
+// re-optimize and install-time tuning agree and adapt to a resource upgrade.
+func computeOptimalTuning(l sysmon.Limits, m sysmon.MemStat) netTuneRec {
+	rec := netTuneRec{PortLo: 10000, PortHi: 65535, FinTimeout: 15, TWReuse: 1, ConntrackMax: conntrackFloor, TWBuckets: conntrackFloor}
+	totalMB := m.TotalBytes >> 20
+	if totalMB <= 0 {
+		totalMB = l.MemTotalBytes >> 20
+	}
+	if totalMB > 0 {
+		ct := int(totalMB) * conntrackPerMB
+		if ct < conntrackFloor {
+			ct = conntrackFloor
+		}
+		if ct > conntrackCeil {
+			ct = conntrackCeil
+		}
+		rec.ConntrackMax = ct
+		rec.TWBuckets = ct
+	}
+	return rec
 }
 
 func recommendedTuning() netTuneRec {
-	return netTuneRec{PortLo: 10000, PortHi: 65535, FinTimeout: 15, TWReuse: 1, ConntrackMax: 262144, TWBuckets: 262144}
+	return computeOptimalTuning(sysmon.ReadLimits(), sysmon.ReadMemory())
+}
+
+// applyTuning pushes a full tuning set through the sudoers-allowlisted
+// scanner-tune helper (all six keys, so the result is deterministic — unlike
+// SettingsNetworkTune which preserves blanks). Used by "Fast re-optimize".
+func (h *Handler) applyTuning(rec netTuneRec) error {
+	args := []string{
+		scannerTunePath,
+		"port_lo=" + strconv.Itoa(rec.PortLo),
+		"port_hi=" + strconv.Itoa(rec.PortHi),
+		"fin_timeout=" + strconv.Itoa(rec.FinTimeout),
+		"tw_reuse=" + strconv.Itoa(rec.TWReuse),
+		"conntrack_max=" + strconv.Itoa(rec.ConntrackMax),
+		"tw_buckets=" + strconv.Itoa(rec.TWBuckets),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "sudo", append([]string{"-n"}, args...)...).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // netTuneAvailable reports whether the helper is installed AND sudo can invoke

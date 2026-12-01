@@ -176,5 +176,11 @@ func readLimits() Limits {
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err == nil {
 		l.NoFile = rl.Cur
 	}
+	// Physical RAM — a static machine ceiling for the capacity formula, like
+	// Cores/NoFile. Reuses the meminfo parser; the memory governor samples the
+	// live AVAILABLE figure separately (ReadMemory), a different axis.
+	if total, _ := parseMeminfoBytes(readFileStr("/proc/meminfo")); total > 0 {
+		l.MemTotalBytes = total
+	}
 	return l
 }

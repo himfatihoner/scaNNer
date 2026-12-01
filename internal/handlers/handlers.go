@@ -1490,7 +1490,12 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 	// VACUUM result flash from /settings/vacuum redirect.
 	data["VacuumResult"] = r.URL.Query().Get("vacuum")
 	// Network Tuning panel: current sysctls vs recommended + helper availability.
-	data["NetTune"] = netTuneData(r)
+	nt := netTuneData(r)
+	data["NetTune"] = nt
+	// Optimization panel (Fast re-optimize + Deep calibration). Reuse the helper
+	// availability netTuneData already probed so we don't run sudo twice.
+	avail, _ := nt["Available"].(bool)
+	data["Optimize"] = h.optimizeData(r, avail)
 	// Server Clock panel (TOTP time / NTP offset).
 	data["NTP"] = ntpData()
 	h.render(w, "layout", data)

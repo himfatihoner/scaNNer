@@ -187,6 +187,12 @@ tmp="$(mktemp)" || die "mktemp failed"
   printf 'net.ipv4.tcp_fin_timeout = %s\n' "$FIN_TIMEOUT"
   printf 'net.ipv4.tcp_tw_reuse = %s\n' "$TW_REUSE"
   printf 'net.ipv4.tcp_max_tw_buckets = %s\n' "$TW_BUCKETS"
+  # scaNNer invariant: the killswitch network namespace egress needs IP
+  # forwarding on. install.sh writes this line too; we MUST re-emit it on every
+  # rewrite, or a re-tune would drop it from the drop-in and forwarding would
+  # revert to 0 at the next reboot, silently breaking confined-scan egress.
+  # It is not operator-tunable, so it stays out of the KEY=VAL allowlist above.
+  printf 'net.ipv4.ip_forward = 1\n'
   if [ -n "${CONNTRACK_MAX:-}" ] && [ "$CT_PARAM" -eq 1 ]; then
     printf 'net.netfilter.nf_conntrack_max = %s\n' "$CONNTRACK_MAX"
   elif [ -n "${CONNTRACK_MAX:-}" ]; then

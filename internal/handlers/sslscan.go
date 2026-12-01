@@ -258,7 +258,7 @@ func (h *Handler) SSLScanResults(w http.ResponseWriter, r *http.Request) {
 // SSLScanStatus returns scan status + progress as JSON (for polling)
 func (h *Handler) SSLScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/sslscan/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -108,7 +108,7 @@ func (h *Handler) CachePoisonResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CachePoisonStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/cachepoison/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

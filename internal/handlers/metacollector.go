@@ -173,7 +173,7 @@ func populateMetaResultsData(data map[string]interface{}, result *metacollector.
 
 func (h *Handler) MetaCollectorStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/metacollector/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

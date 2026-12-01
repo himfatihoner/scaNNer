@@ -312,7 +312,7 @@ func (h *Handler) PortServiceHostDetail(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) PortServiceStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/portservice/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -124,7 +124,7 @@ func (h *Handler) LeakScanResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) LeakScanStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/leakscan/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

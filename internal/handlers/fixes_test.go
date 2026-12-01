@@ -11,10 +11,39 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"scanner/internal/modules/advancedweb"
 )
+
+func TestGetScanMetaOmitsResultBlob(t *testing.T) {
+	_, db, ws := newSchedTestHandler(t)
+	s, err := db.CreateScan(ws.ID, "corsscan", "{}", 3)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	big := `{"x":"` + strings.Repeat("A", 100000) + `"}`
+	db.UpdateScanResult(s.ID, big) // scan is pending → the write applies
+
+	full, err := db.GetScan(s.ID)
+	if err != nil || full.Result == "" {
+		t.Fatalf("GetScan should still carry the result blob: %v", err)
+	}
+	meta, err := db.GetScanMeta(s.ID)
+	if err != nil {
+		t.Fatalf("GetScanMeta: %v", err)
+	}
+	// The whole point of the UI-lag fix: the ~2s status poll must NOT load the
+	// (up to 200MB) result blob on every tick.
+	if meta.Result != "" {
+		t.Error("GetScanMeta must NOT load the result blob (that was the UI-lag cause)")
+	}
+	// …but it must still carry everything writeScanStatus renders.
+	if meta.Status != full.Status || meta.ProgressTotal != full.ProgressTotal {
+		t.Error("GetScanMeta must carry status + progress for the live status poll")
+	}
+}
 
 func TestCalibRunHandlersCoverCalibSpecs(t *testing.T) {
 	for mod := range calibSpecs {

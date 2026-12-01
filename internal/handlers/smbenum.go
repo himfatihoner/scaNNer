@@ -137,7 +137,7 @@ func (h *Handler) SMBEnumResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) SMBEnumStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/smbenum/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

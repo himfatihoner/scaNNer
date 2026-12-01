@@ -123,7 +123,7 @@ func (h *Handler) HTTPMethodsResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) HTTPMethodsStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/httpmethods/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

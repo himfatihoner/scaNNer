@@ -123,7 +123,7 @@ func (h *Handler) WAFDetectResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) WAFDetectStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/wafdetect/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -2163,12 +2163,20 @@ func (d *DB) FinalizeScan(id, result, msg string, status models.ScanStatus) {
 	delete(progressBatcher.pending, id)
 	progressBatcher.mu.Unlock()
 
+	// Refresh the denormalized counts from the FINAL result. The 2s live flush
+	// (UpdateScanResult) skips this full-blob parse for large results to stay off
+	// the hot path, so compute it once here, where it's affordable.
+	var module string
+	_ = d.Get(&module, `SELECT module FROM scans WHERE id = ?`, id)
+	sev, conn := scanstats.Compute(module, result)
+
 	now := time.Now()
 	if _, err := d.Exec(
 		`UPDATE scans
-		    SET result = ?, progress_msg = ?, status = ?, finished_at = ?
+		    SET result = ?, progress_msg = ?, status = ?, finished_at = ?,
+		        severity_count = ?, open_connections_count = ?
 		  WHERE id = ? AND status NOT IN ('cancelled')`,
-		result, msg, status, now, id,
+		result, msg, status, now, sev, conn, id,
 	); err != nil {
 		log.Printf("FinalizeScan(%s) failed: %v", id, err)
 	}
@@ -2353,22 +2361,32 @@ func (d *DB) UpdateScanResult(id, result string) {
 		return
 	}
 
-	sev, conn := scanstats.Compute(module, result)
-
-	// Skip if the scan is already in a terminal state to avoid the
-	// race (audit B32) where an async result-saver goroutine stomps the
-	// final result the canonical FinalizeScan path just wrote. The
-	// terminal-state check + scan-result write must agree on a single
-	// "the scan is over" decision; this conditional WHERE keeps us
-	// honest without needing a separate version column.
+	// The terminal-state WHERE guard avoids the race (audit B32) where an async
+	// result-saver goroutine stomps the final result the canonical FinalizeScan
+	// path just wrote: the terminal-state check + the write agree on a single
+	// "the scan is over" decision without a separate version column.
+	//
+	// scanstats.Compute is a FULL json.Unmarshal of the blob. Running it on every
+	// 2s flush of a growing result is O(N) per tick → O(N^2) over the scan and a
+	// major driver of the UI stalling under a heavy scan. Only pay it while the
+	// blob is small; for a large blob skip the re-parse (and don't touch the
+	// denormalized counts) — FinalizeScan recomputes them once at the end.
+	const statsParseCap = 4 * 1024 * 1024
+	if len(result) <= statsParseCap {
+		sev, conn := scanstats.Compute(module, result)
+		if _, err := d.Exec(
+			`UPDATE scans
+			    SET result = ?, severity_count = ?, open_connections_count = ?
+			  WHERE id = ? AND status NOT IN ('done','cancelled','error')`,
+			result, sev, conn, id,
+		); err != nil {
+			log.Printf("UpdateScanResult(%s) failed: %v", id, err)
+		}
+		return
+	}
 	if _, err := d.Exec(
-		`UPDATE scans
-		    SET result = ?,
-		        severity_count = ?,
-		        open_connections_count = ?
-		  WHERE id = ?
-		    AND status NOT IN ('done','cancelled','error')`,
-		result, sev, conn, id,
+		`UPDATE scans SET result = ? WHERE id = ? AND status NOT IN ('done','cancelled','error')`,
+		result, id,
 	); err != nil {
 		log.Printf("UpdateScanResult(%s) failed: %v", id, err)
 	}
@@ -2436,6 +2454,19 @@ func (d *DB) UpdateScanConfig(id, config string) {
 func (d *DB) GetScan(id string) (*models.Scan, error) {
 	var s models.Scan
 	err := d.Get(&s, `SELECT * FROM scans WHERE id = ?`, id)
+	return &s, err
+}
+
+// GetScanMeta is the blob-free counterpart of GetScan for the ~2s live-status
+// poll: it SELECTs the Lite columns + progress_msg + console_log but NOT the
+// (up to 50 MB, advancedweb 200 MB+) result/commands blobs. The status poll used
+// GetScan (SELECT *) and loaded the whole result on every tick even though
+// writeScanStatus never reads it — the single biggest cause of the UI stalling
+// under a heavy scan (tens-to-hundreds of MB read + allocated + GC'd ~1×/sec per
+// open page). All 39 *Status handlers use this; none read result/severity_count.
+func (d *DB) GetScanMeta(id string) (*models.Scan, error) {
+	var s models.Scan
+	err := d.Get(&s, `SELECT `+scansLiteColumns+`, progress_msg, console_log FROM scans WHERE id = ?`, id)
 	return &s, err
 }
 

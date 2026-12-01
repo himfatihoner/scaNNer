@@ -103,7 +103,7 @@ func (h *Handler) SecHeadersResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) SecHeadersStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/secheaders/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

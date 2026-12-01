@@ -219,7 +219,7 @@ func (h *Handler) OOBResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) OOBStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/oob/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

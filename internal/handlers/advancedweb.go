@@ -557,7 +557,7 @@ func extractScanID(p, action string) string {
 
 func (h *Handler) AdvancedWebStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := extractScanID(r.URL.Path, "status")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -215,7 +215,7 @@ func (h *Handler) HostDiscoveryResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) HostDiscoveryStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/hostdiscovery/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

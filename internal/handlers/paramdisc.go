@@ -111,7 +111,7 @@ func (h *Handler) ParamDiscResults(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ParamDiscStatus(w http.ResponseWriter, r *http.Request) {
 	scanID := strings.TrimPrefix(r.URL.Path, "/modules/paramdisc/status/")
-	scan, err := h.db.GetScan(scanID)
+	scan, err := h.db.GetScanMeta(scanID)
 	if err != nil {
 		http.NotFound(w, r)
 		return

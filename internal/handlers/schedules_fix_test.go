@@ -98,6 +98,28 @@ func TestDeleteScheduledScanWorkspaceScoped(t *testing.T) {
 	}
 }
 
+func TestScheduleDeleteHandlerRemovesIt(t *testing.T) {
+	h, db, ws := newSchedTestHandler(t)
+	s := &models.ScheduledScan{ID: "sched-h-del", WorkspaceID: ws.ID, Module: "portservice", Config: "{}", Kind: models.ScheduleOnce, Enabled: true}
+	if err := db.CreateScheduledScan(s); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	form := url.Values{}
+	form.Set("id", s.ID)
+	req := httptest.NewRequest("POST", "/schedules/delete", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: activeWSCookie, Value: ws.ID})
+	rec := httptest.NewRecorder()
+	h.ScheduleDelete(rec, req)
+	// Success redirects to /schedules (not ?error=delete_failed).
+	if loc := rec.Header().Get("Location"); loc != "/schedules" {
+		t.Errorf("delete redirect = %q, want /schedules (no error)", loc)
+	}
+	if _, err := db.GetScheduledScan(s.ID); err == nil {
+		t.Error("schedule should be gone after ScheduleDelete")
+	}
+}
+
 func TestResetWorkspaceClearsSchedules(t *testing.T) {
 	_, db, ws := newSchedTestHandler(t)
 	s := &models.ScheduledScan{ID: "sched-reset-1", WorkspaceID: ws.ID, Module: "portservice", Config: "{}", Kind: models.ScheduleOnce, Enabled: true}

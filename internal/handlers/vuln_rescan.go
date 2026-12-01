@@ -265,6 +265,11 @@ func (h *Handler) VulnRescan(w http.ResponseWriter, r *http.Request) {
 			skipped += len(g.vulnIDs)
 			continue
 		}
+		// Internal re-verify run — keep it out of the /scans list, module history
+		// sidebars, the dashboard and the vuln index. reconcileRescan reads it by
+		// ID and updates the ORIGINAL finding via vuln_overrides, so nothing here
+		// needs the scan to be listed. Tag before dispatch so it never flashes in /scans.
+		h.db.SetScanOrigin(ns.ID, "rescan")
 		h.db.AddRescanVerify(ns.ID, g.vulnIDs)
 		h.dispatchRestart(ns.ID, src.Module, newCfg)
 		launchedFindings += len(g.vulnIDs)

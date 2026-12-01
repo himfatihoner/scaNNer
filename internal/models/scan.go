@@ -43,6 +43,12 @@ type Scan struct {
 	FinishedAt    *time.Time `db:"finished_at"     json:"finished_at"`
 	CreatedAt     time.Time  `db:"created_at"      json:"created_at"`
 	Archived      bool       `db:"archived"        json:"archived"`
+	// Origin tags a scan's provenance: "user" (operator-launched, scheduled,
+	// restarted, queued — the default) vs internal runs that must NOT clutter the
+	// operator-facing /scans list, module history sidebars, dashboard, or vuln
+	// index: "rescan" (a single-vuln re-verify) and "internal" (the calibration
+	// harness). The listers filter origin='user'; reconcile/teardown read by ID.
+	Origin string `db:"origin" json:"origin,omitempty"`
 	// Commands holds every external command the scanner ran (newline-separated,
 	// each line begins with "$ "). Persisted by UpdateScanProgress whenever the
 	// running module emits a `$ ...` progress message.

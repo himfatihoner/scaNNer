@@ -166,6 +166,18 @@ func (d *DB) migrate() error {
 	// Created here (not in the schema string above) because it references the
 	// `archived` column, which is added by the ALTER just above on a fresh DB.
 	d.Exec(`CREATE INDEX IF NOT EXISTS idx_scans_workspace_archived ON scans(workspace_id, archived)`)
+	// origin tags provenance: 'user' (operator/scheduled/restart/queue — default)
+	// vs internal runs ('rescan' = single-vuln re-verify, 'internal' = calibration
+	// harness) that must stay out of the operator-facing listers. All existing rows
+	// default to 'user'. Idempotent pragma check, same pattern as `archived`.
+	var hasOrigin int
+	d.Get(&hasOrigin, `SELECT COUNT(*) FROM pragma_table_info('scans') WHERE name='origin'`)
+	if hasOrigin == 0 {
+		if _, err := d.Exec(`ALTER TABLE scans ADD COLUMN origin TEXT NOT NULL DEFAULT 'user'`); err != nil {
+			return fmt.Errorf("add origin column: %w", err)
+		}
+	}
+	d.Exec(`CREATE INDEX IF NOT EXISTS idx_scans_workspace_origin ON scans(workspace_id, origin)`)
 	var hasCommands int
 	d.Get(&hasCommands, `SELECT COUNT(*) FROM pragma_table_info('scans') WHERE name='commands'`)
 	if hasCommands == 0 {
@@ -2439,11 +2451,11 @@ func (d *DB) ListScans(workspaceID, module string) ([]models.Scan, error) {
 	var scans []models.Scan
 	if module != "" {
 		return scans, d.Select(&scans,
-			`SELECT * FROM scans WHERE workspace_id = ? AND module = ? AND archived = 0 ORDER BY created_at DESC`,
+			`SELECT * FROM scans WHERE workspace_id = ? AND module = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
 			workspaceID, module)
 	}
 	return scans, d.Select(&scans,
-		`SELECT * FROM scans WHERE workspace_id = ? AND archived = 0 ORDER BY created_at DESC`,
+		`SELECT * FROM scans WHERE workspace_id = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
 		workspaceID)
 }
 
@@ -2472,7 +2484,7 @@ func (d *DB) ListArchivedScans(workspaceID string) ([]models.Scan, error) {
 // branches like {{if .Result}} stay correct (they treat "" as falsy).
 const scansLiteColumns = `id, workspace_id, module, status, config,
         progress_done, progress_total, started_at, finished_at, created_at, archived,
-        severity_count, open_connections_count`
+        severity_count, open_connections_count, origin`
 
 // ListScansLite is the BLOB-free counterpart to ListScans. Use it for the
 // sidebar "Scan History" lists every module page renders, the /scans
@@ -2485,11 +2497,11 @@ func (d *DB) ListScansLite(workspaceID, module string) ([]models.Scan, error) {
 	var scans []models.Scan
 	if module != "" {
 		return scans, d.Select(&scans,
-			`SELECT `+scansLiteColumns+` FROM scans WHERE workspace_id = ? AND module = ? AND archived = 0 ORDER BY created_at DESC`,
+			`SELECT `+scansLiteColumns+` FROM scans WHERE workspace_id = ? AND module = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
 			workspaceID, module)
 	}
 	return scans, d.Select(&scans,
-		`SELECT `+scansLiteColumns+` FROM scans WHERE workspace_id = ? AND archived = 0 ORDER BY created_at DESC`,
+		`SELECT `+scansLiteColumns+` FROM scans WHERE workspace_id = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
 		workspaceID)
 }
 
@@ -2631,6 +2643,15 @@ func (d *DB) SetScanArchived(id string, archived bool) error {
 		v = 1
 	}
 	_, err := d.Exec(`UPDATE scans SET archived = ? WHERE id = ?`, v, id)
+	return err
+}
+
+// SetScanOrigin tags a scan's provenance (e.g. "rescan", "internal") so the
+// operator-facing listers (which filter origin='user') exclude it. reconcile and
+// teardown still reach the row by ID. Call right after CreateScan, before the
+// run is dispatched, so the untagged row never surfaces in /scans.
+func (d *DB) SetScanOrigin(id, origin string) error {
+	_, err := d.Exec(`UPDATE scans SET origin = ? WHERE id = ?`, origin, id)
 	return err
 }
 

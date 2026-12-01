@@ -3,8 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,18 +40,18 @@ type calibSpec struct {
 
 // calibSpecs: modules that run against a bare target/URL list. Extendable.
 var calibSpecs = map[string]calibSpec{
-	"sslscan":     {targetField: "manual_targets", extra: url.Values{"ports": {"443"}, "starttls": {"none"}}, sweep: []int{5, 10, 20}},
+	"sslscan": {targetField: "manual_targets", extra: url.Values{"ports": {"443"}, "starttls": {"none"}}, sweep: []int{5, 10, 20}},
 	// aggressive_whatweb=on so the CPU-heavy whatweb(ruby) subprocess actually
 	// spawns — the whole point of profiling techdetect (default mode is a light
 	// Go GET and would mis-measure it as ports-bound).
-	"techdetect":  {targetField: "urls", extra: url.Values{"aggressive_whatweb": {"on"}}, sweep: []int{5, 10, 20, 40}},
-	"spider":      {targetField: "urls", extra: url.Values{"max_depth": {"1"}, "max_pages": {"25"}}, sweep: []int{5, 10, 20, 40, 80}},
-	"secheaders":  {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
-	"wafdetect":   {targetField: "manual_targets", sweep: []int{5, 10, 20, 40, 80}},
-	"corsscan":    {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
-	"httpmethods": {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
+	"techdetect":   {targetField: "urls", extra: url.Values{"aggressive_whatweb": {"on"}}, sweep: []int{5, 10, 20, 40}},
+	"spider":       {targetField: "urls", extra: url.Values{"max_depth": {"1"}, "max_pages": {"25"}}, sweep: []int{5, 10, 20, 40, 80}},
+	"secheaders":   {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
+	"wafdetect":    {targetField: "manual_targets", sweep: []int{5, 10, 20, 40, 80}},
+	"corsscan":     {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
+	"httpmethods":  {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
 	"openredirect": {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
-	"httpxfind":   {targetField: "targets", extra: url.Values{"mode": {"quick"}}, sweep: []int{20, 50, 100, 150}},
+	"httpxfind":    {targetField: "targets", extra: url.Values{"mode": {"quick"}}, sweep: []int{20, 50, 100, 150}},
 	// nuclei: NO nuclei_level in extra — a level preset pins -c to a fixed number
 	// (aggressive=50) and would ignore the swept SetForced value, so leaving the
 	// level empty routes -c through capacity.Recommend (which SetForced pins) and
@@ -64,14 +64,14 @@ var calibSpecs = map[string]calibSpec{
 
 // levelResult is one concurrency level's measurement.
 type levelResult struct {
-	Conc        int     `json:"conc"`
-	PortsDelta  int     `json:"ports_delta"`  // ephemeral ports above baseline
-	FinWait2    int     `json:"fin_wait2"`
-	CPUDelta    float64 `json:"cpu_delta"`    // busy-core delta (cores*cpu_frac)
-	LoadDelta   float64 `json:"load_delta"`
-	Throughput  float64 `json:"throughput"`   // progress units/sec
-	ErrRate     float64 `json:"err_rate"`
-	CeilingHit  bool    `json:"ceiling_hit"`
+	Conc       int     `json:"conc"`
+	PortsDelta int     `json:"ports_delta"` // ephemeral ports above baseline
+	FinWait2   int     `json:"fin_wait2"`
+	CPUDelta   float64 `json:"cpu_delta"` // busy-core delta (cores*cpu_frac)
+	LoadDelta  float64 `json:"load_delta"`
+	Throughput float64 `json:"throughput"` // progress units/sec
+	ErrRate    float64 `json:"err_rate"`
+	CeilingHit bool    `json:"ceiling_hit"`
 }
 
 type moduleCalib struct {
@@ -297,6 +297,10 @@ func (h *Handler) measureLevel(wsID, mod string, spec calibSpec, targets []strin
 	if err != nil {
 		return levelResult{}, err
 	}
+	// Tag the profiling scan 'internal' so it stays out of the /scans list, module
+	// sidebars and the dashboard for the ~20-40s it lives before stopAndDeleteScan
+	// removes it (now that launches actually succeed in-process).
+	h.db.SetScanOrigin(scanID, "internal")
 	// ensure teardown
 	defer func() {
 		h.stopAndDeleteScan(scanID)
@@ -359,40 +363,55 @@ func (h *Handler) measureLevel(wsID, mod string, spec calibSpec, targets []strin
 	return lr, nil
 }
 
-// launchForProfiling POSTs the module's run form over localhost and returns the
-// created scan ID. Concurrency is already pinned via capacity.SetForced.
+// calibRunHandlers maps each calibratable module to its real HTTP Run handler so
+// the harness can launch a profiling scan IN-PROCESS (via httptest) instead of
+// over the network. The in-process call reuses the handler's exact form parser —
+// so quirky translations (httpxfind "quick" → ModeCommon) and the concurrency
+// path (applyHTTPTuning → capacity.Recommend, pinned by capacity.SetForced) stay
+// byte-identical to a real launch — while bypassing the HTTPS listener, the
+// self-signed TLS cert, and the auth/CSRF middleware, none of which a
+// server-to-itself call can satisfy (that mismatch was the "status 400, loc \"\""
+// that collapsed every sweep in ~3s: a plaintext http:// POST to the TLS port got
+// Go's built-in "Client sent an HTTP request to an HTTPS server" 400).
+var calibRunHandlers = map[string]func(*Handler, http.ResponseWriter, *http.Request){
+	"sslscan":      (*Handler).SSLScanRun,
+	"httpxfind":    (*Handler).HTTPXFindRun,
+	"httpmethods":  (*Handler).HTTPMethodsRun,
+	"wafdetect":    (*Handler).WAFDetectRun,
+	"techdetect":   (*Handler).TechDetectRun,
+	"spider":       (*Handler).SpiderRun,
+	"secheaders":   (*Handler).SecHeadersRun,
+	"nuclei":       (*Handler).NucleiRun,
+	"corsscan":     (*Handler).CORSScanRun,
+	"openredirect": (*Handler).OpenRedirectRun,
+}
+
+// launchForProfiling starts the module's run IN-PROCESS and returns the created
+// scan ID. Concurrency is already pinned via capacity.SetForced. It invokes the
+// module's real Run handler with an httptest recorder (no network, no TLS, no
+// auth/CSRF): the handler resolves the workspace from the active-workspace cookie
+// (effectiveWorkspace treats a nil user as admin) and 303-redirects to the
+// results page, whose Location carries the new scan UUID.
 func (h *Handler) launchForProfiling(wsID, mod string, spec calibSpec, targets []string) (string, error) {
+	run, ok := calibRunHandlers[mod]
+	if !ok {
+		return "", fmt.Errorf("no run handler registered for module %q", mod)
+	}
 	form := url.Values{}
 	for k, v := range spec.extra {
 		form[k] = v
 	}
 	form.Set(spec.targetField, strings.Join(targets, "\n"))
-	base := h.selfBaseURL()
-	req, _ := http.NewRequest(http.MethodPost, base+"/modules/"+mod+"/run", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/modules/"+mod+"/run", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: activeWSCookie, Value: wsID})
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _, _ = io.Copy(io.Discard, resp.Body); resp.Body.Close() }()
-	loc := resp.Header.Get("Location")
+	rec := httptest.NewRecorder()
+	run(h, rec, req)
+	loc := rec.Header().Get("Location")
 	if id := extractUUID(loc); id != "" {
 		return id, nil
 	}
-	return "", fmt.Errorf("no scan id from launch (status %d, loc %q)", resp.StatusCode, loc)
-}
-
-func (h *Handler) selfBaseURL() string {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "9090"
-	}
-	return "http://127.0.0.1:" + port
+	return "", fmt.Errorf("no scan id from in-process launch (status %d, loc %q)", rec.Code, loc)
 }
 
 func (h *Handler) scanProgress(scanID string) int {

@@ -29,6 +29,37 @@ import (
 	"scanner/internal/modules/wpscan"
 )
 
+// partialSaveTrimBytes bounds the periodic (2s) suite-result snapshot so it stays
+// safely under database.MaxResultBytes (50 MB). Above it, the snapshot is trimmed
+// (see trimSuiteSnapshotForSave) so the over-cap write isn't silently dropped —
+// which would freeze the overview stage timeline mid-run. Normal/small runs never
+// hit this and are saved in full.
+const partialSaveTrimBytes = 40 * 1024 * 1024
+
+// trimSuiteSnapshotForSave returns a lightweight copy of a suite result for the
+// periodic save: every stage keeps its Status/Message/Progress/timestamps (so the
+// timeline keeps advancing), but the heavy per-stage Result blob is dropped for
+// every stage EXCEPT the one still running (so live findings keep streaming). The
+// full per-stage Result lands at the end via the uncapped FinalizeScan.
+func trimSuiteSnapshotForSave(r *advancedweb.ScanResult) *advancedweb.ScanResult {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.Stages = make(map[advancedweb.Stage]*advancedweb.StageResult, len(r.Stages))
+	for st, sr := range r.Stages {
+		if sr == nil {
+			continue
+		}
+		s := *sr
+		if s.Status != advancedweb.StatusRunning {
+			s.Result = nil
+		}
+		cp.Stages[st] = &s
+	}
+	return &cp
+}
+
 func (h *Handler) AdvancedWebPage(w http.ResponseWriter, r *http.Request) {
 	data := h.baseData(r, "Advanced Web Application Scanner - scaNNer", "advancedweb")
 	ws := data["ActiveWorkspace"].(*models.Workspace)
@@ -402,11 +433,25 @@ func (h *Handler) runAdvancedWeb(scanID string, cfg advancedweb.Config, opts *sh
 		},
 		func(partial *advancedweb.ScanResult) {
 			b, e := json.Marshal(partial)
-			if e == nil {
-				mu.Lock()
-				latest = b
-				mu.Unlock()
+			if e != nil {
+				return
 			}
+			// Keep the periodic save under the DB result soft-cap. UpdateScanResult
+			// SILENTLY rejects an over-cap write, which freezes the overview stage
+			// timeline at whatever stage was current when the blob first crossed the
+			// cap — while the uncapped console_log keeps streaming the true current
+			// stage. That mismatch is the "CVE Matcher running / console shows Nuclei"
+			// tangle. Trimming completed stages' heavy Result blobs (keeping the
+			// running stage's, so live findings still stream) keeps the snapshot small
+			// so the timeline advances; FinalizeScan writes the full result at the end.
+			if len(b) >= partialSaveTrimBytes {
+				if tb, te := json.Marshal(trimSuiteSnapshotForSave(partial)); te == nil {
+					b = tb
+				}
+			}
+			mu.Lock()
+			latest = b
+			mu.Unlock()
 		})
 
 	if err != nil {

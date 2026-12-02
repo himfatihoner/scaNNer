@@ -232,6 +232,14 @@ func forcedConc(module string) int {
 	return forcedByID[module]
 }
 
+// IsForced reports whether a calibration sweep is currently pinning this module's
+// concurrency (via SetForced). A module that normally uses a non-capacity default
+// (the network tier) checks this so it still follows the swept level during
+// calibration, while staying on its conservative default otherwise.
+func IsForced(module string) bool {
+	return forcedConc(module) > 0
+}
+
 func recommendFor(p Profile, l sysmon.Limits) int {
 	if p.MaxSafe <= 0 {
 		return maxi(p.MinConc, 1)

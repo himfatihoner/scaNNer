@@ -346,7 +346,7 @@ func (h *Handler) runPortService(scanID string, cfg portServiceConfig, opts *sha
 	// actually does something even when global Settings cap is lower.
 	concurrency := cfg.Concurrency
 	if concurrency <= 0 {
-		concurrency = settings.EffectiveNetworkMaxConcurrent()
+		concurrency = h.netTierConcurrency("portservice", settings) // conservative default unless calibrated
 	}
 	if concurrency <= 0 {
 		concurrency = 10

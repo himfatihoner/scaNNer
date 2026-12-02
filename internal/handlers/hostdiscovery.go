@@ -236,7 +236,7 @@ func (h *Handler) runHostDiscovery(scanID string, cfg hostDiscoveryConfig) {
 	settings := h.db.GetSettings()
 	concurrency := cfg.Concurrency
 	if concurrency <= 0 {
-		concurrency = settings.EffectiveNetworkMaxConcurrent()
+		concurrency = h.netTierConcurrency("hostdiscovery", settings) // conservative default unless calibrated
 	}
 	if concurrency <= 0 {
 		concurrency = 10

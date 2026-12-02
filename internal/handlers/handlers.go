@@ -759,6 +759,21 @@ func capacityWired(module string) bool {
 	}
 }
 
+// netTierConcurrency resolves the parallel-host fan-out for an nmap network-tier
+// module (portservice, hostdiscovery). SAFE calibration wiring: it returns the
+// operator's conservative "Network Max Concurrent" default UNCHANGED until the
+// module has actually been CALIBRATED — only then (capacity.Measured), or while
+// the calibration harness is pinning a sweep level (capacity.IsForced), does the
+// measured, box-specific value from capacity.Recommend take over. So an
+// un-calibrated box behaves exactly as before; calibration can only raise it to a
+// level that was empirically measured safe (the sweep stops at the resource knee).
+func (h *Handler) netTierConcurrency(module string, settings models.AppSettings) int {
+	if capacity.IsForced(module) || capacity.Measured(module) {
+		return capacity.Recommend(module, sysmon.ReadLimits())
+	}
+	return settings.EffectiveNetworkMaxConcurrent()
+}
+
 // SwitchWorkspace sets the active workspace cookie
 func (h *Handler) SwitchWorkspace(w http.ResponseWriter, r *http.Request) {
 	wsID := r.FormValue("workspace_id")

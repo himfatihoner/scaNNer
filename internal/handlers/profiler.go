@@ -57,7 +57,15 @@ var calibSpecs = map[string]calibSpec{
 	"sstiscan":    {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
 	"cachepoison": {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
 	"paramdisc":   {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
-	"httpxfind":    {targetField: "targets", extra: url.Values{"mode": {"quick"}}, sweep: []int{20, 50, 100, 150}},
+	// Network tier (nmap, parallel-HOST fan-out). SAFE: these keep the operator's
+	// conservative "Network Max Concurrent" default until calibrated (see
+	// netTierConcurrency); the sweep then measures the box's real parallel-nmap
+	// knee. The modest sweep + the ceiling heuristics (load > cores, ports > 60% of
+	// pool) keep the measurement itself from overloading the host. targetField is
+	// manual_targets (HOSTS, not URLs); portservice defaults to a common-ports scan.
+	"portservice":   {targetField: "manual_targets", extra: url.Values{"scope": {"common"}}, sweep: []int{4, 8, 12}},
+	"hostdiscovery": {targetField: "manual_targets", sweep: []int{4, 8, 12}},
+	"httpxfind":     {targetField: "targets", extra: url.Values{"mode": {"quick"}}, sweep: []int{20, 50, 100, 150}},
 	// nuclei: NO nuclei_level in extra — a level preset pins -c to a fixed number
 	// (aggressive=50) and would ignore the swept SetForced value, so leaving the
 	// level empty routes -c through capacity.Recommend (which SetForced pins) and
@@ -380,19 +388,21 @@ func (h *Handler) measureLevel(wsID, mod string, spec calibSpec, targets []strin
 // that collapsed every sweep in ~3s: a plaintext http:// POST to the TLS port got
 // Go's built-in "Client sent an HTTP request to an HTTPS server" 400).
 var calibRunHandlers = map[string]func(*Handler, http.ResponseWriter, *http.Request){
-	"sslscan":      (*Handler).SSLScanRun,
-	"httpxfind":    (*Handler).HTTPXFindRun,
-	"httpmethods":  (*Handler).HTTPMethodsRun,
-	"wafdetect":    (*Handler).WAFDetectRun,
-	"techdetect":   (*Handler).TechDetectRun,
-	"spider":       (*Handler).SpiderRun,
-	"secheaders":   (*Handler).SecHeadersRun,
-	"nuclei":       (*Handler).NucleiRun,
-	"corsscan":     (*Handler).CORSScanRun,
-	"openredirect": (*Handler).OpenRedirectRun,
-	"sstiscan":     (*Handler).SSTIScanRun,
-	"cachepoison":  (*Handler).CachePoisonRun,
-	"paramdisc":    (*Handler).ParamDiscRun,
+	"sslscan":       (*Handler).SSLScanRun,
+	"httpxfind":     (*Handler).HTTPXFindRun,
+	"httpmethods":   (*Handler).HTTPMethodsRun,
+	"wafdetect":     (*Handler).WAFDetectRun,
+	"techdetect":    (*Handler).TechDetectRun,
+	"spider":        (*Handler).SpiderRun,
+	"secheaders":    (*Handler).SecHeadersRun,
+	"nuclei":        (*Handler).NucleiRun,
+	"corsscan":      (*Handler).CORSScanRun,
+	"openredirect":  (*Handler).OpenRedirectRun,
+	"sstiscan":      (*Handler).SSTIScanRun,
+	"cachepoison":   (*Handler).CachePoisonRun,
+	"paramdisc":     (*Handler).ParamDiscRun,
+	"portservice":   (*Handler).PortServiceRun,
+	"hostdiscovery": (*Handler).HostDiscoveryRun,
 }
 
 // launchForProfiling starts the module's run IN-PROCESS and returns the created

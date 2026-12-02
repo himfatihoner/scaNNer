@@ -13,11 +13,16 @@ import (
 )
 
 func TestToCP1252StripsControlBytes(t *testing.T) {
-	// NUL, BEL, ESC, DEL → '.', a lone CR dropped, \t and \n preserved.
+	// NUL, BEL, ESC, DEL → '.', a lone CR dropped, \n kept, and a TAB becomes the
+	// visible "»" marker (0xBB) so the reader can tell a tab was there (not a box).
 	got := toCP1252("a\x00b\x07c\x1bd\x7fe\tf\ng\rh")
-	want := "a.b.c.d.e\tf\ng" + "h" // \r dropped, so g and h join
+	want := "a.b.c.d.e\xbbf\ngh" // \t→», \r dropped (g,h join)
 	if got != want {
 		t.Errorf("toCP1252 control handling:\n got %q\nwant %q", got, want)
+	}
+	// A tab on its own must render as the marker, not a box.
+	if toCP1252("\t") != "\xbb" {
+		t.Errorf("tab should become the » marker, got %q", toCP1252("\t"))
 	}
 	// Printable ASCII + Latin-1 + a mapped CP1252 char must still pass through.
 	if out := toCP1252("Hello, world! café"); !strings.Contains(out, "Hello, world!") {

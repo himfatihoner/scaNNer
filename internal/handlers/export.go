@@ -3572,8 +3572,15 @@ func toCP1252(s string) string {
 	b.Grow(len(s))
 	for _, r := range s {
 		switch {
-		case r == '\n' || r == '\t':
+		case r == '\n':
 			b.WriteByte(byte(r))
+		case r == '\t':
+			// A literal tab (0x09) has no glyph in the core PDF font, so in a captured
+			// raw request/response it rendered as a tofu box with no hint of what it
+			// was. Show a visible marker so the reader can tell a TAB was there. "»"
+			// (CP1252 0xBB, a right guillemet) reads as a tab/indent arrow and renders
+			// in Helvetica; the core font has no U+2192 "→".
+			b.WriteByte(0xBB)
 		case r == '\r':
 			// Drop a lone CR (callers normalize \r\n → \n; a bare CR would overprint).
 		case r < 0x20 || r == 0x7f:

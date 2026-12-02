@@ -3572,6 +3572,16 @@ func toCP1252(s string) string {
 	b.Grow(len(s))
 	for _, r := range s {
 		switch {
+		case r == '\n' || r == '\t':
+			b.WriteByte(byte(r))
+		case r == '\r':
+			// Drop a lone CR (callers normalize \r\n → \n; a bare CR would overprint).
+		case r < 0x20 || r == 0x7f:
+			// Non-printable control byte — common in a captured raw request/response
+			// (NUL, form-feed, ESC, binary body bytes). The core PDF font has no glyph
+			// for it, so fpdf renders a tofu box ("kutucuk"). Show a dot instead, like
+			// the ASCII column of a hex dump, so the text stays readable.
+			b.WriteByte('.')
 		case r < 0x80:
 			b.WriteByte(byte(r))
 		case r >= 0xA0 && r <= 0xFF:

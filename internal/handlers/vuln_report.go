@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -505,6 +506,9 @@ func vulnReportCover(pdf *fpdf.Fpdf, reports []VulnReport, lang string) {
 	}
 	pdf.CellFormat(0, 7, tl+fmt.Sprint(len(reports)), "", 1, "L", false, 0, "")
 	pdf.Ln(2)
+	// Legend: colored chip · severity · CVSS band · count. The CVSS v3.1
+	// qualitative ranges tell the reader what each severity means in score terms.
+	legendTop := pdf.GetY()
 	for rank := 4; rank >= 1; rank-- {
 		rr, gg, bb := severityRGB(rank)
 		y := pdf.GetY()
@@ -513,26 +517,85 @@ func vulnReportCover(pdf *fpdf.Fpdf, reports []VulnReport, lang string) {
 		pdf.SetXY(23, y)
 		pdf.SetFont("DejaVu", "", 11)
 		pdf.SetTextColor(55, 65, 81)
-		pdf.CellFormat(55, 7.5, severityLabel(rank, lang), "", 0, "L", false, 0, "")
+		pdf.CellFormat(34, 7.5, severityLabel(rank, lang), "", 0, "L", false, 0, "")
+		pdf.SetFont("DejaVu", "", 9)
+		pdf.SetTextColor(107, 114, 128)
+		pdf.CellFormat(34, 7.5, cvssRangeLabel(rank), "", 0, "L", false, 0, "")
 		pdf.SetFont("DejaVu", "B", 11)
-		pdf.CellFormat(0, 7.5, fmt.Sprint(counts[rank]), "", 1, "L", false, 0, "")
+		pdf.SetTextColor(55, 65, 81)
+		pdf.CellFormat(22, 7.5, fmt.Sprint(counts[rank]), "", 1, "L", false, 0, "")
 	}
-	pdf.Ln(3)
+	legendBottom := pdf.GetY()
+
+	// Severity distribution as a PIE chart to the right of the legend (replaces
+	// the old proportional stacked bar). Wedges share the legend colours.
 	if total := len(reports); total > 0 {
-		x := 15.0
-		y := pdf.GetY()
+		slices := make([]pieSlice, 0, 4)
 		for rank := 4; rank >= 1; rank-- {
 			if counts[rank] == 0 {
 				continue
 			}
-			w := 180.0 * float64(counts[rank]) / float64(total)
 			rr, gg, bb := severityRGB(rank)
-			pdf.SetFillColor(rr, gg, bb)
-			pdf.Rect(x, y, w, 6, "F")
-			x += w
+			slices = append(slices, pieSlice{Value: float64(counts[rank]), R: rr, G: gg, B: bb})
 		}
+		drawPie(pdf, 163, legendTop+17, 18, slices)
 	}
+	pdf.SetY(legendBottom)
 	pdf.SetTextColor(17, 24, 39)
+}
+
+// pieSlice is one wedge of the severity pie: a count and its RGB fill.
+type pieSlice struct {
+	Value   float64
+	R, G, B int
+}
+
+// drawPie renders filled pie wedges. fpdf has no sector primitive, so each wedge
+// is a center→arc polygon (thin white outline separates adjacent wedges). Starts
+// at 12 o'clock, clockwise; a single 100% slice becomes a full filled disc.
+func drawPie(pdf *fpdf.Fpdf, cx, cy, radius float64, slices []pieSlice) {
+	total := 0.0
+	for _, s := range slices {
+		total += s.Value
+	}
+	if total <= 0 {
+		return
+	}
+	pdf.SetLineWidth(0.4)
+	pdf.SetDrawColor(255, 255, 255)
+	start := -90.0 // 12 o'clock
+	for _, s := range slices {
+		if s.Value <= 0 {
+			continue
+		}
+		sweep := 360.0 * s.Value / total
+		steps := int(sweep/4) + 2
+		pts := make([]fpdf.PointType, 0, steps+2)
+		pts = append(pts, fpdf.PointType{X: cx, Y: cy})
+		for i := 0; i <= steps; i++ {
+			a := (start + sweep*float64(i)/float64(steps)) * math.Pi / 180
+			pts = append(pts, fpdf.PointType{X: cx + radius*math.Cos(a), Y: cy + radius*math.Sin(a)})
+		}
+		pdf.SetFillColor(s.R, s.G, s.B)
+		pdf.Polygon(pts, "FD")
+		start += sweep
+	}
+}
+
+// cvssRangeLabel is the CVSS v3.1 qualitative score band for a severity rank.
+func cvssRangeLabel(rank int) string {
+	switch rank {
+	case 4:
+		return "CVSS 9.0–10.0"
+	case 3:
+		return "CVSS 7.0–8.9"
+	case 2:
+		return "CVSS 4.0–6.9"
+	case 1:
+		return "CVSS 0.1–3.9"
+	default:
+		return "CVSS 0.0"
+	}
 }
 
 func buildVulnPDF(reports []VulnReport, lang string) ([]byte, error) {

@@ -958,16 +958,27 @@
     (function(){
       var ov=document.getElementById('appLoader'); if(!ov) return;
       var msgEl=ov.querySelector('[data-loader-msg]'); var defMsg=msgEl?msgEl.textContent:'';
-      var t=null;
+      var t=null, safety=null;
       // Respect the OS "reduce motion" setting: CSS can't stop SMIL, so when
       // the radar becomes visible we freeze its <animate>/<animateTransform>.
       var REDUCE = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       function show(msg){ if(msgEl) msgEl.textContent=msg||defMsg; ov.classList.add('show'); ov.setAttribute('aria-hidden','false');
+        // Failsafe: if navigation never happens (a cancelled submit, a dead
+        // request, a JS error), auto-hide so the overlay can never permanently
+        // freeze the page — it only ever means "a request is in flight".
+        clearTimeout(safety); safety=setTimeout(hide,12000);
         if(REDUCE){ var sv=ov.querySelector('svg'); if(sv && sv.pauseAnimations){ try{ sv.pauseAnimations(); }catch(e){} } } }
-      function hide(){ clearTimeout(t); ov.classList.remove('show'); ov.setAttribute('aria-hidden','true'); }
+      function hide(){ clearTimeout(t); clearTimeout(safety); ov.classList.remove('show'); ov.setAttribute('aria-hidden','true'); }
       // Expose so any script can trigger it for a long async action.
       window.showAppLoader=show; window.hideAppLoader=hide;
+      // BUBBLE phase (not capture): this must run AFTER the form's own
+      // onsubmit="return confirm(...)". A cancelled or browser-SUPPRESSED confirm
+      // calls preventDefault, so e.defaultPrevented is true here and we skip the
+      // overlay. In capture phase the timer was armed BEFORE confirm ran, so
+      // cancelling left a STUCK full-screen loader that looked like a frozen page
+      // and made actions like the Schedules "delete" button appear dead.
       document.addEventListener('submit', function(e){
+        if(e.defaultPrevented) return;            // submit was cancelled (e.g. a declined confirm)
         var f=e.target; if(!(f instanceof HTMLFormElement)) return;
         if(f.hasAttribute('data-no-loader')) return;
         if(f.getAttribute('target')==='_blank') return;
@@ -977,7 +988,7 @@
         // Delay so fast POST→redirects don't flash the overlay; a real wait (e.g.
         // killswitch arming) outlives this and shows the radar.
         clearTimeout(t); t=setTimeout(function(){show(msg);},180);
-      }, true);
+      }, false);
       window.addEventListener('pageshow', hide);           // new page / bfcache back
       document.addEventListener('htmx:responseError', hide);
       // Freeze every SMIL animation on the page (radar_inline on running-scan

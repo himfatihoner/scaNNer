@@ -2741,6 +2741,9 @@ func (d *DB) GetSettings() models.AppSettings {
 	if v := d.GetSetting("max_cpu_percent"); v != "" {
 		fmt.Sscanf(v, "%d", &s.MaxCPUPercent)
 	}
+	if v := d.GetSetting("mem_reserve_percent"); v != "" {
+		fmt.Sscanf(v, "%d", &s.MemReservePercent)
+	}
 	s.ProxyURL = d.GetSetting("proxy_url")
 	s.UseProxy = d.GetSetting("use_proxy") == "1"
 	s.BurpSuccessOnly = d.GetSetting("burp_success_only") == "1"
@@ -2865,6 +2868,7 @@ func (d *DB) SaveSettings(s models.AppSettings) {
 	d.SetSetting("network_rate_limit", fmt.Sprintf("%d", s.NetworkRateLimit))
 	d.SetSetting("brute_threads", fmt.Sprintf("%d", s.BruteThreads))
 	d.SetSetting("max_cpu_percent", fmt.Sprintf("%d", s.MaxCPUPercent))
+	d.SetSetting("mem_reserve_percent", fmt.Sprintf("%d", s.MemReservePercent))
 	d.SetSetting("proxy_url", s.ProxyURL)
 	useProxy := "0"
 	if s.UseProxy {

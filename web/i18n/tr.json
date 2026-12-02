@@ -475,6 +475,8 @@
   "CPU %": "CPU %",
   "CPU / device": "CPU / cihaz",
   "CPU Budget (% of cores)": "CPU bütçesi (çekirdeklerin %'si)",
+  "App Memory Reserve (% of RAM)": "Uygulama bellek rezervi (RAM'in %'si)",
+  "Share of RAM always kept free for the web UI itself — new scans are held, and running scans aborted, before available memory crosses it, so a heavy scan can't starve the app (5-50, default 15)": "Web arayüzünün kendisi için her zaman boş tutulan RAM payı — kullanılabilir bellek bu eşiği geçmeden yeni taramalar bekletilir, çalışanlar durdurulur; böylece ağır bir tarama uygulamayı aç bırakamaz (5-50, varsayılan 15)",
   "CPU Load": "CPU Yükü",
   "CRACKED:": "KIRILDI:",
   "CSP audit looks for unsafe-inline / unsafe-eval / wildcard — does NOT execute the policy or validate report-uri targets": "CSP denetimi unsafe-inline / unsafe-eval / wildcard arar — politikayı çalıştırmaz veya report-uri hedeflerini doğrulamaz",

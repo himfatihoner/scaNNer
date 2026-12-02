@@ -37,6 +37,13 @@ type AppSettings struct {
 	// 0 = use the built-in default (75). Feeds capacity.SetCPUBudget.
 	MaxCPUPercent int `db:"max_cpu_percent" json:"max_cpu_percent"`
 
+	// MemReservePercent is the share of RAM (as a percent, 5..50) the memory
+	// governor always keeps FREE for the web UI + OS: new scans are held, and
+	// running scans throttled/aborted, before available memory crosses it — so
+	// scans can't starve the app. 0 = use the built-in default (15). Feeds
+	// handlers.SetMemReserve.
+	MemReservePercent int `db:"mem_reserve_percent" json:"mem_reserve_percent"`
+
 	// HTTP-only options (used by web modules)
 	ProxyURL        string `db:"proxy_url"             json:"proxy_url"`
 	UseProxy        bool   `db:"use_proxy"             json:"use_proxy"`
@@ -253,6 +260,15 @@ func (s AppSettings) EffectiveMaxCPUPercent() int {
 	return 75
 }
 
+// EffectiveMemReservePercent returns the app-memory-reserve percent (5..50) the
+// memory governor always keeps free for the UI/OS; 0/out-of-range → default 15.
+func (s AppSettings) EffectiveMemReservePercent() int {
+	if s.MemReservePercent >= 5 && s.MemReservePercent <= 50 {
+		return s.MemReservePercent
+	}
+	return 15
+}
+
 // EffectiveVPNInterface returns the VPN device the watchdog monitors, defaulting
 // to the conventional OpenVPN tun device when unset.
 func (s AppSettings) EffectiveVPNInterface() string {
@@ -285,6 +301,7 @@ func DefaultSettings() AppSettings {
 		NetworkRateLimit:         0,
 		BruteThreads:             16,
 		MaxCPUPercent:            75,
+		MemReservePercent:        15,
 		ProxyURL:                 "",
 		UseProxy:                 false,
 		UserAgent:                DefaultUserAgents[0],

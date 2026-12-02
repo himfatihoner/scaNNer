@@ -385,6 +385,12 @@
                                class="w-full mono bg-dark-850 border border-dark-700 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-accent-500">
                         <p class="text-[10px] text-dark-600 mt-1">{{T "Max share of CPU cores CPU-bound modules (e.g. techdetect/whatweb) may use — sizes their auto-concurrency (10-100, default 75)"}}</p>
                     </div>
+                    <div>
+                        <label class="block text-xs text-dark-400 mb-1.5">{{T "App Memory Reserve (% of RAM)"}}</label>
+                        <input type="number" name="mem_reserve_percent" value="{{.Settings.MemReservePercent}}" min="5" max="50"
+                               class="w-full mono bg-dark-850 border border-dark-700 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-accent-500">
+                        <p class="text-[10px] text-dark-600 mt-1">{{T "Share of RAM always kept free for the web UI itself — new scans are held, and running scans aborted, before available memory crosses it, so a heavy scan can't starve the app (5-50, default 15)"}}</p>
+                    </div>
                 </div>
             </div>
         </div>

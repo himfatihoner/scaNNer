@@ -330,6 +330,11 @@ func main() {
 	// Apply the operator's CPU budget (% of cores) to the capacity governor so
 	// CPU-bound modules (techdetect/whatweb) are sized to it.
 	capacity.SetCPUBudget(float64(db.GetSettings().EffectiveMaxCPUPercent()) / 100)
+	// Apply the operator's APP MEMORY RESERVE (% of RAM always kept free for the
+	// UI/OS) to the memory governor, before it starts, so its first tick already
+	// holds/aborts scans to protect that reserve.
+	reserveFrac := float64(db.GetSettings().EffectiveMemReservePercent()) / 100
+	handlers.SetMemReserve(reserveFrac)
 	// Soft-cap the Go heap so the GC works to return memory to the OS instead of
 	// letting a wide scan's allocation churn balloon unchecked toward the OOM point.
 	// Set to ~65% of physical RAM. This MUST sit below the memory governor's SOFT
@@ -343,7 +348,15 @@ func main() {
 	// via collection instead of tripping an abort; the governor stays the true
 	// last-resort backstop for off-heap/subprocess growth GOMEMLIMIT can't see.
 	if mt := sysmon.ReadMemory().TotalBytes; mt > 0 {
-		debug.SetMemoryLimit(int64(float64(mt) * 0.65))
+		// Keep the heap soft-cap at ~65% of RAM, but never let it sit above
+		// (100% − reserve − margin): the governor keeps `reserve` free for the app,
+		// so the heap must not be allowed to grow into it. A large reserve (set in
+		// Settings) lowers this cap; the common 10–20% reserve leaves it at 65%.
+		frac := 0.65
+		if lim := 1 - reserveFrac - 0.05; lim < frac {
+			frac = lim
+		}
+		debug.SetMemoryLimit(int64(float64(mt) * frac))
 	}
 
 	// Live performance monitor: samples OS resource pressure (ephemeral ports,

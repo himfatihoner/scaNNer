@@ -1610,6 +1610,7 @@ func (h *Handler) SettingsSave(w http.ResponseWriter, r *http.Request) {
 	netRate := pi("network_rate_limit", 0, 1000000)
 	bruteThreads := pi("brute_threads", 1, 256)
 	maxCPU := pi("max_cpu_percent", 10, 100)
+	memReserve := pi("mem_reserve_percent", 5, 50)
 
 	// Legacy globals — keep them in sync with the web tier so older code
 	// paths that still read MaxConcurrent / RateLimit / DefaultTimeout
@@ -1745,6 +1746,7 @@ func (h *Handler) SettingsSave(w http.ResponseWriter, r *http.Request) {
 		NetworkRateLimit:         netRate,
 		BruteThreads:             bruteThreads,
 		MaxCPUPercent:            maxCPU,
+		MemReservePercent:        memReserve,
 		ProxyURL:                 proxyURL,
 		UseProxy:                 useProxy,
 		BurpSuccessOnly:          burpSuccessOnly,
@@ -1791,6 +1793,8 @@ func (h *Handler) SettingsSave(w http.ResponseWriter, r *http.Request) {
 	go h.refreshNTP()
 	// Apply the CPU budget to the capacity governor immediately (no restart).
 	capacity.SetCPUBudget(float64(s.EffectiveMaxCPUPercent()) / 100)
+	// Apply the app-memory reserve to the memory governor immediately (no restart).
+	SetMemReserve(float64(s.EffectiveMemReservePercent()) / 100)
 
 	// Rebuild the killswitch namespace + monitor to match the new
 	// settings value. Order matters: tear down the old one first so the

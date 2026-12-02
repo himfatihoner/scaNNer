@@ -850,7 +850,7 @@ func (h *Handler) DashboardChartsAPI(w http.ResponseWriter, r *http.Request) {
 	// leave SQLite for this endpoint.
 	allScans, _ := h.db.ListScansLite(ws.ID, "")
 	vulns, _ := h.getVulnIndex(ws.ID, allScans)
-	chart := buildDashboardCharts(allScans, vulns)
+	chart := buildDashboardCharts(allScans, vulns, r.URL.Query().Get("range"))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(chart)
@@ -925,10 +925,25 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	// We reuse the full scan list fetched above for accurate buckets
 	// (one DB round-trip instead of two).
 	dashVulns, _ := h.getVulnIndex(ws.ID, allScansForCounts)
-	chart := buildDashboardCharts(allScansForCounts, dashVulns)
+	// Common trend-chart window (default 4h). The selector reloads with ?range=
+	// so every chart — lines, status donut, module bars — re-renders for it.
+	rangeKey := r.URL.Query().Get("range")
+	validRange := false
+	for _, k := range dashRanges {
+		if k == rangeKey {
+			validRange = true
+			break
+		}
+	}
+	if !validRange {
+		rangeKey = "4h"
+	}
+	chart := buildDashboardCharts(allScansForCounts, dashVulns, rangeKey)
 	chartJSON, _ := json.Marshal(chart)
 	data["ChartJSON"] = template.JS(chartJSON)
 	data["ChartHasData"] = len(allScansForCounts) > 0
+	data["ChartRange"] = rangeKey
+	data["ChartRanges"] = dashRanges
 
 	h.render(w, "layout", data)
 }
@@ -972,79 +987,104 @@ type moduleSlice struct {
 	Count       int    `json:"count"`
 }
 
-func buildDashboardCharts(scans []models.Scan, vulns []GlobalVuln) dashboardCharts {
-	const days = 7
-	// UTC bucketing (audit B74). SQLite stores created_at in UTC, but
-	// time.Now().Location() is the system local TZ. On DST transitions
-	// (or simply servers in different TZs than the user) "day" boundaries
-	// drifted by an hour or rolled to the previous/next day — dashboard
-	// charts visibly mis-shifted by ±1 day across DST. Forcing both
-	// reference times to UTC makes bucketing deterministic.
-	now := time.Now().UTC()
-	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+// dashRanges is the common selectable window set for every trend chart (the
+// Dashboard page + /dashboard/charts.json both resolve a key through it).
+var dashRanges = []string{"4h", "12h", "24h", "7d", "30d", "all"}
+
+// dashRangeParams maps a range key to (window duration, bucket count). Sub-day
+// ranges bucket finely with time-of-day labels; multi-day ranges bucket by day.
+// "all" spans from the earliest scan to now. Unknown keys fall back to 4h.
+func dashRangeParams(key string, scans []models.Scan, now time.Time) (time.Duration, int) {
+	switch key {
+	case "12h":
+		return 12 * time.Hour, 24
+	case "24h":
+		return 24 * time.Hour, 24
+	case "7d":
+		return 7 * 24 * time.Hour, 7
+	case "30d":
+		return 30 * 24 * time.Hour, 30
+	case "all":
+		earliest := now
+		for _, s := range scans {
+			if !s.CreatedAt.IsZero() && s.CreatedAt.Before(earliest) {
+				earliest = s.CreatedAt
+			}
+		}
+		dur := now.Sub(earliest)
+		if dur < time.Hour {
+			dur = time.Hour
+		}
+		dur += dur / 20 // small margin so the first scan isn't on the very edge
+		return dur, 30
+	default: // "4h"
+		return 4 * time.Hour, 24
+	}
+}
+
+func buildDashboardCharts(scans []models.Scan, vulns []GlobalVuln, rangeKey string) dashboardCharts {
+	// Rolling window of a fixed DURATION (not calendar days), so bucketing is
+	// DST-agnostic — the old calendar-day scheme needed UTC to avoid ±1-day
+	// drift; duration math has no day boundaries to drift. Labels format in the
+	// server's local time (what the operator sees elsewhere, e.g. scheduled scans):
+	// time-of-day for sub-day ranges, date for multi-day. Every series + the
+	// status/module mix respect the selected window ("each chart, same range").
+	now := time.Now()
+	dur, nb := dashRangeParams(rangeKey, scans, now)
+	bucketDur := dur / time.Duration(nb)
+	if bucketDur <= 0 {
+		bucketDur = time.Hour
+	}
+	start := now.Add(-dur)
+	labelFmt := "Jan 02"
+	if bucketDur < 24*time.Hour {
+		labelFmt = "15:04"
+	}
 
 	out := dashboardCharts{
-		Days:               make([]string, days),
-		DailyRequests:      make([]int, days),
-		DailyScans:         make([]int, days),
-		DailyVulns:         make([]int, days),
-		DailyAssets:        make([]int, days),
-		DailyRequestsCumul: make([]int, days),
-		DailyCrit:          make([]int, days),
-		DailyHigh:          make([]int, days),
-		DailyMed:           make([]int, days),
-		DailyLow:           make([]int, days),
+		Days:               make([]string, nb),
+		DailyRequests:      make([]int, nb),
+		DailyScans:         make([]int, nb),
+		DailyVulns:         make([]int, nb),
+		DailyAssets:        make([]int, nb),
+		DailyRequestsCumul: make([]int, nb),
+		DailyCrit:          make([]int, nb),
+		DailyHigh:          make([]int, nb),
+		DailyMed:           make([]int, nb),
+		DailyLow:           make([]int, nb),
 		StatusTotal:        map[string]int{},
 	}
-	for i := 0; i < days; i++ {
-		d := startOfToday.AddDate(0, 0, -(days - 1 - i))
-		out.Days[i] = d.Format("Jan 02")
+	for i := 0; i < nb; i++ {
+		out.Days[i] = start.Add(time.Duration(i) * bucketDur).Format(labelFmt)
 	}
-
-	dayIdx := func(t time.Time) int {
-		// Normalize the scan timestamp to UTC before bucketing so a
-		// scan created at "2026-06-15 00:30 +03:00" (which SQLite
-		// stores as "2026-06-14 21:30 UTC") falls into the right
-		// UTC day — same axis the dashboard chart labels use. Without
-		// this, evening scans in eastern TZs were attributed to the
-		// next UTC day and skewed counts.
-		u := t.UTC()
-		dayDiff := int(startOfToday.Sub(time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
-		if dayDiff < 0 || dayDiff >= days {
+	idxFor := func(t time.Time) int {
+		i := int(t.Sub(start) / bucketDur) // Sub() is absolute-time, so TZ of t/start is irrelevant
+		if i < 0 || i >= nb {
 			return -1
 		}
-		return days - 1 - dayDiff
+		return i
 	}
 
 	// Sort scans chronologically so "first time we saw asset X" attribution
-	// goes to the right day.
+	// goes to the right bucket.
 	chrono := append([]models.Scan(nil), scans...)
 	sort.Slice(chrono, func(i, j int) bool { return chrono[i].CreatedAt.Before(chrono[j].CreatedAt) })
 
 	moduleCounts := map[string]int{}
-	assetFirstSeen := map[string]int{} // assetKey → day index (chronological order ensures correctness)
+	assetFirstSeen := map[string]int{} // assetKey → bucket index (chronological order ensures correctness)
 
 	for _, s := range chrono {
-		idx := dayIdx(s.CreatedAt)
-
-		// Status mix + module mix span all-time, not just last 7 days.
+		idx := idxFor(s.CreatedAt)
+		if idx < 0 {
+			continue // outside the selected window — status/module mix now respect the range too
+		}
 		out.StatusTotal[string(s.Status)]++
 		moduleCounts[s.Module]++
-
-		if idx < 0 {
-			continue
-		}
-
-		// Scans / requests bucketed
 		out.DailyScans[idx]++
 		out.DailyRequests[idx] += s.ProgressDone
-
-		// Vulnerabilities discovered in this scan. Reads the denormalised
-		// column kept in sync by UpdateScanResult so we never parse the
-		// multi-megabyte Result blob here.
+		// Vulnerabilities discovered in this scan. Reads the denormalised column
+		// kept in sync by UpdateScanResult so we never parse the Result blob here.
 		out.DailyVulns[idx] += s.SeverityCount
-
-		// Unique assets that first appeared on this day
 		for _, raw := range extractAssetsFromConfig(s.Config) {
 			key := normalizeAsset(raw)
 			if key == "" {
@@ -1057,14 +1097,13 @@ func buildDashboardCharts(scans []models.Scan, vulns []GlobalVuln) dashboardChar
 		}
 	}
 
-	// First-detected vulnerabilities per severity, bucketed by FirstSeen (the
-	// day the deduped finding was first observed) — so each unique vuln counts
-	// once, on its discovery day. Reuses the same dayIdx window as the scans.
+	// First-detected vulnerabilities per severity, bucketed by FirstSeen so each
+	// unique deduped finding counts once, on its discovery bucket.
 	for _, v := range vulns {
 		if v.FirstSeen.IsZero() {
 			continue
 		}
-		idx := dayIdx(v.FirstSeen)
+		idx := idxFor(v.FirstSeen)
 		if idx < 0 {
 			continue
 		}
@@ -1080,9 +1119,9 @@ func buildDashboardCharts(scans []models.Scan, vulns []GlobalVuln) dashboardChar
 		}
 	}
 
-	// Cumulative requests
+	// Cumulative requests across the window
 	running := 0
-	for i := 0; i < days; i++ {
+	for i := 0; i < nb; i++ {
 		running += out.DailyRequests[i]
 		out.DailyRequestsCumul[i] = running
 	}

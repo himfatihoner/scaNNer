@@ -291,6 +291,18 @@ html.light {
 
 <!-- Activity charts: traffic (per-day + cumulative) + scans/vulns/assets + network connections + status donut + module bars -->
 {{if .ChartHasData}}
+<!-- One common, selectable time window for every trend chart below (default 4h).
+     Changing it reloads with ?range= so the server re-renders every chart —
+     lines, status donut and module bars — for the same window. -->
+<div class="flex items-center justify-between mb-3">
+    <h2 class="text-sm font-semibold text-dark-300">{{T "Activity"}}</h2>
+    <label class="flex items-center gap-2 text-xs text-dark-400">{{T "Time range"}}
+        <select id="chartRange" onchange="location.search='?range='+encodeURIComponent(this.value)"
+                class="bg-dark-850 border border-dark-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-accent-500">
+            {{range .ChartRanges}}<option value="{{.}}"{{if eq . $.ChartRange}} selected{{end}}>{{if eq . "all"}}{{T "All time"}}{{else}}{{.}}{{end}}</option>{{end}}
+        </select>
+    </label>
+</div>
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
     <!-- Traffic Activity (per-day requests + cumulative line on the same chart) -->
     <div class="lg:col-span-2 bg-dark-900 border border-dark-800 rounded-xl p-5">
@@ -302,11 +314,11 @@ html.light {
                     </svg>
                     {{T "Scan Workload"}}
                 </h3>
-                <p class="text-xs text-dark-400 mt-0.5">{{T "Probes / items processed across all scans · last 7 days · proxy for tool activity, not literal HTTP requests"}}</p>
+                <p class="text-xs text-dark-400 mt-0.5">{{T "Probes / items processed across all scans in the selected range · a proxy for tool activity, not literal HTTP requests"}}</p>
             </div>
             <div class="flex items-center gap-3 text-xs text-dark-300">
                 <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-accent-400"></span>{{T "Per day"}}</span>
-                <span class="flex items-center gap-1.5" title="{{T `Running total of progress units across the last 7 days. Each module counts its own work differently — nuclei = URLs probed, httpxfind = (host × port) tasks, dnsenum = domains processed.`}}"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--chart-purple)"></span>{{T "7-day total"}}</span>
+                <span class="flex items-center gap-1.5" title="{{T `Running total of progress units across the last 7 days. Each module counts its own work differently — nuclei = URLs probed, httpxfind = (host × port) tasks, dnsenum = domains processed.`}}"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--chart-purple)"></span>{{T "Range total"}}</span>
                 <span id="totalRequests" class="ml-2 mono font-bold text-white" title="{{T `Sum of all progress units across past scans in the last 7 days`}}">—</span>
             </div>
         </div>
@@ -322,7 +334,7 @@ html.light {
             </svg>
             {{T "Status Mix"}}
         </h3>
-        <p class="text-xs text-dark-400 mb-3">{{T "All scans, all-time"}}</p>
+        <p class="text-xs text-dark-400 mb-3">{{T "Scans in the selected range"}}</p>
         <div id="statusDonut" class="w-full flex items-center justify-center"></div>
     </div>
 
@@ -336,7 +348,7 @@ html.light {
                 </svg>
                     {{T "Scans · Vulnerabilities · Assets"}}
                 </h3>
-                <p class="text-xs text-dark-400 mt-0.5">{{T "Daily scans, severe findings (critical/high/medium), and new assets discovered"}}</p>
+                <p class="text-xs text-dark-400 mt-0.5">{{T "Scans, severe findings (critical/high/medium), and new assets — in the selected range"}}</p>
             </div>
             <div class="flex items-center gap-3 text-xs text-dark-300">
                 <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-accent-400"></span>{{T "Scans"}}</span>
@@ -608,7 +620,9 @@ html.light {
     // payload via /dashboard/charts.json, swap it into `data`, and trigger
     // a full re-render of every chart + the headline labels.
     function refreshCharts() {
-        fetch('/dashboard/charts.json', { cache: 'no-store' })
+        var rsel = document.getElementById('chartRange');
+        var rng = (rsel && rsel.value) || '4h';
+        fetch('/dashboard/charts.json?range=' + encodeURIComponent(rng), { cache: 'no-store' })
             .then(function(r) { if (!r.ok) throw 0; return r.json(); })
             .then(function(fresh) {
                 if (!fresh) return;

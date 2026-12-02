@@ -3174,5 +3174,9 @@
   "Edit as list": "Liste olarak düzenle",
   "Paste a user-agent and press Add…": "Bir user-agent yapıştırıp Ekle'ye bas…",
   "No user-agents — scans fall back to the recommended set.": "User-agent yok — taramalar önerilen sete döner.",
-  "Add": "Ekle"
+  "Add": "Ekle",
+  "Probes / items processed across all scans in the selected range · a proxy for tool activity, not literal HTTP requests": "Seçili aralıkta tüm taramalarda işlenen sonda/öğe sayısı · gerçek HTTP istekleri değil, araç etkinliğinin bir göstergesi",
+  "Range total": "Aralık toplamı",
+  "Scans in the selected range": "Seçili aralıktaki taramalar",
+  "Scans, severe findings (critical/high/medium), and new assets — in the selected range": "Seçili aralıkta taramalar, ciddi bulgular (kritik/yüksek/orta) ve yeni varlıklar"
 }

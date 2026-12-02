@@ -543,9 +543,15 @@
                         })
                         .catch(function(){ var btn=el('calibBtn'); if(btn) btn.disabled=false; });
                 }
-                // Resume the calibration view if one is already running (e.g. page reload mid-run).
+                // Resume in-progress views after a page reload / navigating back, so a
+                // long operation kicked off from Settings doesn't "disappear" while it
+                // keeps running on the server. Each checks its status once on load and,
+                // if still running, re-opens its progress box and resumes polling.
                 fetch('/monitor/calibrate/status', { cache:'no-store' }).then(function(r){ return r.json(); }).then(function(j){
                     if (j.running){ var box=el('calibBox'); if(box) box.classList.remove('hidden'); var b=el('calibBtn'); if(b) b.disabled=true; __calibPoll(); }
+                }).catch(function(){});
+                fetch('/settings/optimize/status', { cache:'no-store' }).then(function(r){ return r.json(); }).then(function(j){
+                    if (j.running){ var btn=el('reoptBtn'); if(btn) btn.disabled=true; var box=el('reoptProgressBox'); if(box) box.classList.remove('hidden'); __reoptPoll(); }
                 }).catch(function(){});
             })();
             </script>

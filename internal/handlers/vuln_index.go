@@ -241,7 +241,7 @@ func (h *Handler) Vulnerabilities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tab := r.URL.Query().Get("tab")
-	data["ActiveTab"] = tab // "archive" | "fixed" | "false_positive" | "" (active)
+	data["ActiveTab"] = tab               // "archive" | "fixed" | "false_positive" | "" (active)
 	data["RescanActive"] = rescanActive   // in-flight rescans → top "scanning" strip
 	data["RescanResults"] = rescanResults // just-completed rescans → transient result strip
 	data["Vulns"] = vulns
@@ -331,16 +331,16 @@ type GlobalVuln struct {
 	// detector, not the launch module. For a standalone scan it equals Module; for
 	// the advancedweb suite it is the stage ("nuclei", "sslscan", "cvematch", …) so
 	// the UI can say "nuclei via advancedweb" instead of just "advancedweb".
-	Tool     string
+	Tool string
 	// CheckID is the specific check that produced the finding, when the tool has
 	// one — for nuclei it's the template-id. A rescan uses it to re-run ONLY that
 	// check (e.g. `nuclei -t <template-id>`) against the host, instead of the
 	// whole module. Empty for tools without a per-finding selector (sslscan, …).
-	CheckID  string
-	CVEs     []string
-	ScanID   string
-	ScanURL  string
-	Count    int
+	CheckID string
+	CVEs    []string
+	ScanID  string
+	ScanURL string
+	Count   int
 
 	// ArchiveReason is set only on rows served to the Archive tab (why the finding
 	// was archived, e.g. "Rescan no longer detected this finding"). Empty on the
@@ -413,6 +413,8 @@ type wsVulnIndex struct {
 	vulns       []GlobalVuln
 	ready       bool
 	building    bool
+	setFP       string    // scan-SET fingerprint (count + latest finished), ignores running progress
+	lastBuild   time.Time // when the index last finished — throttles running-scan-only rebuilds
 }
 
 var (
@@ -424,6 +426,7 @@ var (
 // background rebuild when the scan set changed. Returns whatever is ready now.
 func (h *Handler) getVulnIndex(workspaceID string, liteScans []models.Scan) ([]GlobalVuln, bool) {
 	fp := vulnIndexFingerprint(liteScans)
+	setFP := searchFingerprint(liteScans) // scan SET only (count + latest finished), ignores running progress
 	vulnIndexMu.Lock()
 	idx := vulnIndexCache[workspaceID]
 	if idx == nil {
@@ -433,6 +436,15 @@ func (h *Handler) getVulnIndex(workspaceID string, liteScans []models.Scan) ([]G
 	cur := idx.vulns
 	ready := idx.ready && idx.fingerprint == fp
 	needsBuild := idx.fingerprint != fp && !idx.building
+	// Throttle running-scan-only rebuilds: a running scan bumps ProgressDone on
+	// every 2s flush, which moves fp and would re-walk its (possibly hundreds-of-MB)
+	// result blob on EVERY /vulnerabilities poll. When only the running progress
+	// changed (the scan SET is unchanged) and we rebuilt < 15s ago, skip and serve
+	// the ready set — a scan FINISHING changes setFP and rebuilds at once, so final
+	// findings are never missed. (Mirrors the asset-search index throttle.)
+	if needsBuild && idx.ready && idx.setFP == setFP && !idx.lastBuild.IsZero() && time.Since(idx.lastBuild) < 15*time.Second {
+		needsBuild = false
+	}
 	if needsBuild {
 		idx.building = true
 	}
@@ -478,7 +490,7 @@ func (h *Handler) getVulnIndex(workspaceID string, liteScans []models.Scan) ([]G
 			})
 		}
 	}
-	go h.buildVulnIndex(workspaceID, fp, refs)
+	go h.buildVulnIndex(workspaceID, fp, setFP, refs)
 	return cur, ready
 }
 
@@ -543,7 +555,7 @@ func scanVulnFingerprint(s models.Scan) string {
 	return fmt.Sprintf("%s:%d:%d:%d:%s", s.Status, fin, s.SeverityCount, prog, vulnExtractVersion)
 }
 
-func (h *Handler) buildVulnIndex(workspaceID, fp string, refs []scanRef) {
+func (h *Handler) buildVulnIndex(workspaceID, fp, setFP string, refs []scanRef) {
 	agg := map[string]*GlobalVuln{}
 	order := []string{}
 	// One-time re-key: carry any triage marks (fixed/false_positive/archived/
@@ -626,6 +638,8 @@ func (h *Handler) buildVulnIndex(workspaceID, fp string, refs []scanRef) {
 	idx.fingerprint = fp
 	idx.ready = true
 	idx.building = false
+	idx.setFP = setFP
+	idx.lastBuild = time.Now()
 	vulnIndexMu.Unlock()
 
 	// Persist so the next process restart reloads it instantly instead of

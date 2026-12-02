@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"scanner/internal/modules/shared"
@@ -39,18 +40,18 @@ const (
 
 // perfSample is one ring-buffer row (JSON-tagged for the dashboard poll).
 type perfSample struct {
-	T           int64   `json:"t"`            // unix milliseconds
-	Ephemeral   int     `json:"ephemeral"`    // ephemeral ports in use (machine-wide)
-	PortPct     float64 `json:"port_pct"`     // 0..100 of the ephemeral range
+	T           int64   `json:"t"`         // unix milliseconds
+	Ephemeral   int     `json:"ephemeral"` // ephemeral ports in use (machine-wide)
+	PortPct     float64 `json:"port_pct"`  // 0..100 of the ephemeral range
 	FinWait2    int     `json:"fin_wait2"`
 	TimeWait    int     `json:"time_wait"`
 	Estab       int     `json:"estab"`
 	EphScanner  int     `json:"eph_scanner"` // ephemeral ports held by scaNNer's own process tree
 	EphOther    int     `json:"eph_other"`   // ephemeral ports held by OTHER applications
 	Load1       float64 `json:"load1"`
-	CPUBusy     float64 `json:"cpu_busy"`     // 0..100
-	Throughput  float64 `json:"throughput"`   // scan progress units/sec across active scans
-	ErrRate     float64 `json:"err_rate"`     // errors/sec across active scans
+	CPUBusy     float64 `json:"cpu_busy"`   // 0..100
+	Throughput  float64 `json:"throughput"` // scan progress units/sec across active scans
+	ErrRate     float64 `json:"err_rate"`   // errors/sec across active scans
 	ActiveScans int     `json:"active_scans"`
 	MemUsedPct  float64 `json:"mem_used_pct"` // 0..100 of physical RAM in use (machine-wide)
 	MemRSSMB    int64   `json:"mem_rss_mb"`   // this scanner process's resident set (MB)
@@ -66,6 +67,18 @@ type perfMonitor struct {
 	head   int
 	filled bool
 	limits sysmon.Limits
+
+	lastReqMs atomic.Int64 // unix-ms of the last /monitor/metrics.json poll (dashboard-open signal)
+}
+
+// markWatched records that the dashboard just polled; the sampler keeps doing
+// the full /proc walk while someone is watching.
+func (p *perfMonitor) markWatched() { p.lastReqMs.Store(time.Now().UnixMilli()) }
+
+// recentlyWatched reports whether the dashboard polled within d.
+func (p *perfMonitor) recentlyWatched(d time.Duration) bool {
+	ms := p.lastReqMs.Load()
+	return ms != 0 && time.Since(time.UnixMilli(ms)) < d
 }
 
 var perfMon = &perfMonitor{ring: make([]perfSample, perfRingSize)}
@@ -104,12 +117,31 @@ func (h *Handler) StartPerfMonitor() {
 		var prevDone, prevErr int
 		var prevT time.Time
 		portThrottled := false
+		var cachedLimits sysmon.Limits
+		var limitsAt time.Time
 		tick := time.NewTicker(perfSampleInterval)
 		defer tick.Stop()
 		for range tick.C {
+			done, active := h.db.RunningProgress() // cheap; gates the heavy sample below
+			// Idle back-off: when nothing is scanning AND nobody has polled the
+			// dashboard recently, skip the full /proc walk (collect() reads every
+			// /proc/<pid>, readlinks every tree-pid fd, and parses all of
+			// /proc/net/tcp — the always-on cost). The ring keeps its last samples;
+			// a scan launch or a dashboard open resumes within one tick. During a
+			// scan (active>0) we ALWAYS sample — the port-throttle backstop + the
+			// dashboard depend on it.
+			if active == 0 && !perfMon.recentlyWatched(10*time.Second) {
+				continue
+			}
 			snap := s.Sample()
-			limits := sysmon.ReadLimits() // re-read so a mid-session sysctl change is reflected
-			done, active := h.db.RunningProgress()
+			// Machine limits are static; re-read at most every 30s (not every tick)
+			// so a mid-session sysctl change is still picked up without the per-tick
+			// /proc/sys reads.
+			if time.Since(limitsAt) > 30*time.Second {
+				cachedLimits = sysmon.ReadLimits()
+				limitsAt = time.Now()
+			}
+			limits := cachedLimits
 			_, errs := h.scanMgr.PerfAggregate()
 
 			now := time.Now()
@@ -174,6 +206,7 @@ func (h *Handler) StartPerfMonitor() {
 
 // MonitorMetrics serves the live ring buffer for the dashboard poll.
 func (h *Handler) MonitorMetrics(w http.ResponseWriter, r *http.Request) {
+	perfMon.markWatched() // keep the sampler doing full /proc walks while the dashboard is open
 	samples, limits := perfMon.snapshot()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{

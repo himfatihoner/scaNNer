@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"scanner/internal/models"
 )
@@ -40,6 +41,8 @@ type wsInfoIndex struct {
 	fingerprint string
 	ready       bool
 	building    bool
+	setFP       string    // scan-SET fingerprint, ignores running progress (rebuild throttle)
+	lastBuild   time.Time // when the index last finished — throttles running-scan-only rebuilds
 }
 
 var (
@@ -59,6 +62,7 @@ func infoID(title string) string {
 // per-scan cache so a cold start is cheap.
 func (h *Handler) getInfoIndex(workspaceID string, liteScans []models.Scan) ([]InfoFinding, bool) {
 	fp := vulnIndexFingerprint(liteScans) // same fingerprint as the vuln index
+	setFP := searchFingerprint(liteScans) // scan SET only, ignores running progress
 	infoIndexMu.Lock()
 	idx := infoIndexCache[workspaceID]
 	if idx == nil {
@@ -68,6 +72,12 @@ func (h *Handler) getInfoIndex(workspaceID string, liteScans []models.Scan) ([]I
 	cur := idx.findings
 	ready := idx.ready && idx.fingerprint == fp
 	needsBuild := idx.fingerprint != fp && !idx.building
+	// Throttle running-scan-only rebuilds (see getVulnIndex): skip re-walking a
+	// running scan's blob on every /info poll when only its progress moved and we
+	// rebuilt < 15s ago; a scan finishing changes setFP and rebuilds immediately.
+	if needsBuild && idx.ready && idx.setFP == setFP && !idx.lastBuild.IsZero() && time.Since(idx.lastBuild) < 15*time.Second {
+		needsBuild = false
+	}
 	if needsBuild {
 		idx.building = true
 	}
@@ -85,7 +95,7 @@ func (h *Handler) getInfoIndex(workspaceID string, liteScans []models.Scan) ([]I
 			})
 		}
 	}
-	go h.buildInfoIndex(workspaceID, fp, refs)
+	go h.buildInfoIndex(workspaceID, fp, setFP, refs)
 	return cur, ready
 }
 
@@ -163,7 +173,7 @@ func (a *infoAggregator) result() []InfoFinding {
 
 // buildInfoIndex streams each scan's cached findings (scanVulns — info included
 // since vulnExtractVersion v7) through the aggregator and publishes the result.
-func (h *Handler) buildInfoIndex(workspaceID, fp string, refs []scanRef) {
+func (h *Handler) buildInfoIndex(workspaceID, fp, setFP string, refs []scanRef) {
 	ag := newInfoAggregator()
 	for _, ref := range refs {
 		for _, v := range h.scanVulns(ref) {
@@ -182,6 +192,8 @@ func (h *Handler) buildInfoIndex(workspaceID, fp string, refs []scanRef) {
 	idx.fingerprint = fp
 	idx.ready = true
 	idx.building = false
+	idx.setFP = setFP
+	idx.lastBuild = time.Now()
 	infoIndexMu.Unlock()
 }
 

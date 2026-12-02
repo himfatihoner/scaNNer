@@ -51,6 +51,12 @@ var calibSpecs = map[string]calibSpec{
 	"corsscan":     {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
 	"httpmethods":  {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
 	"openredirect": {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
+	// More socket_light web modules (capacity-wired, in-process Go HTTP). They
+	// need no special config: sstiscan/cachepoison carry built-in payloads and
+	// paramdisc falls back to its built-in ~600-param DefaultParams.
+	"sstiscan":    {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
+	"cachepoison": {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
+	"paramdisc":   {targetField: "urls", sweep: []int{5, 10, 20, 40, 80}},
 	"httpxfind":    {targetField: "targets", extra: url.Values{"mode": {"quick"}}, sweep: []int{20, 50, 100, 150}},
 	// nuclei: NO nuclei_level in extra — a level preset pins -c to a fixed number
 	// (aggressive=50) and would ignore the swept SetForced value, so leaving the
@@ -384,6 +390,9 @@ var calibRunHandlers = map[string]func(*Handler, http.ResponseWriter, *http.Requ
 	"nuclei":       (*Handler).NucleiRun,
 	"corsscan":     (*Handler).CORSScanRun,
 	"openredirect": (*Handler).OpenRedirectRun,
+	"sstiscan":     (*Handler).SSTIScanRun,
+	"cachepoison":  (*Handler).CachePoisonRun,
+	"paramdisc":    (*Handler).ParamDiscRun,
 }
 
 // launchForProfiling starts the module's run IN-PROCESS and returns the created

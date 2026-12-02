@@ -265,10 +265,69 @@
 
                 <!-- User-Agents pool -->
                 <div>
-                    <label class="block text-xs text-dark-400 mb-1.5">{{T "User-Agents (one per line)"}}{{template "info_icon" (T "Real, valid browser user-agents that scans present to targets — this pool replaces the old scaNNer fingerprint. Add a line to add a UA, delete a line to remove it.")}}</label>
-                    <textarea name="user_agents" rows="6" placeholder="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    <div class="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
+                        <label class="block text-xs text-dark-400">{{T "User-Agents"}}{{template "info_icon" (T "Real, valid browser user-agents that scans present to targets — this pool replaces the old scaNNer fingerprint.")}}</label>
+                        <div class="flex items-center gap-2 text-[11px]">
+                            <span class="text-dark-500"><span id="uaCount">0</span> {{T "agents"}}</span>
+                            <button type="button" id="uaResetBtn" class="px-2 py-0.5 rounded bg-dark-850 border border-dark-700 text-dark-300 hover:text-white">{{T "Reset to recommended"}}</button>
+                            <button type="button" id="uaRawBtn" class="px-2 py-0.5 rounded bg-dark-850 border border-dark-700 text-dark-300 hover:text-white">{{T "Edit as text"}}</button>
+                        </div>
+                    </div>
+                    <!-- The textarea is the form source + the no-JS fallback; the script below
+                         hides it and renders a nicer per-UA list editor on top. -->
+                    <textarea name="user_agents" id="uaTextarea" rows="6" placeholder="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                               class="w-full mono bg-dark-850 border border-dark-700 rounded-lg px-3 py-2.5 text-xs text-white placeholder-dark-600 focus:outline-none focus:border-accent-500 resize-y">{{range .Settings.UserAgents}}{{.}}
 {{end}}</textarea>
+                    <div id="uaEditor" class="hidden">
+                        <div id="uaList" class="space-y-1.5 max-h-72 overflow-auto pr-1"></div>
+                        <div class="flex gap-2 mt-2">
+                            <input id="uaAddInput" type="text" placeholder="{{T `Paste a user-agent and press Add…`}}"
+                                   class="flex-1 min-w-0 mono text-[11px] bg-dark-850 border border-dark-700 rounded-lg px-3 py-2 text-white placeholder-dark-600 focus:outline-none focus:border-accent-500">
+                            <button type="button" id="uaAddBtn" class="shrink-0 px-3 py-2 text-xs font-medium text-white bg-accent-600 hover:bg-accent-500 rounded-lg">{{T "Add"}}</button>
+                        </div>
+                    </div>
+                    <script>
+                    (function(){
+                        var DEFAULT_UAS = [{{range .DefaultUserAgents}}{{.}},{{end}}];
+                        var ta = document.getElementById('uaTextarea'); if(!ta) return;
+                        var editor = document.getElementById('uaEditor'), list = document.getElementById('uaList'),
+                            countEl = document.getElementById('uaCount'), addInput = document.getElementById('uaAddInput');
+                        function esc(s){ return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];}); }
+                        function parse(){ return ta.value.split('\n').map(function(s){return s.trim();}).filter(function(s){return s;}); }
+                        function friendly(ua){
+                            var os=/Windows/.test(ua)?'Windows':/Macintosh|Mac OS/.test(ua)?'macOS':/Android/.test(ua)?'Android':/iPhone|iPad|iOS/.test(ua)?'iOS':/Linux/.test(ua)?'Linux':'';
+                            var br='Unknown', m;
+                            if((m=/Edg\/(\d+)/.exec(ua))) br='Edge '+m[1];
+                            else if((m=/Firefox\/(\d+)/.exec(ua))) br='Firefox '+m[1];
+                            else if((m=/Chrome\/(\d+)/.exec(ua))) br='Chrome '+m[1];
+                            else if((m=/Version\/(\d+)[\d.]*.*Safari/.exec(ua))) br='Safari '+m[1];
+                            return br+(os?(' · '+os):'')+(/Mobile/.test(ua)?' · mobile':'');
+                        }
+                        function sync(arr){ ta.value = arr.join('\n'); render(); }
+                        function render(){
+                            var uas = parse(); countEl.textContent = uas.length;
+                            if(!uas.length){ list.innerHTML = '<p class="text-[11px] text-dark-500 px-1 py-2">{{T "No user-agents — scans fall back to the recommended set."}}</p>'; return; }
+                            var h='';
+                            uas.forEach(function(ua,i){
+                                h += '<div class="flex items-start gap-2 bg-dark-850 border border-dark-700 rounded-lg px-3 py-2">'+
+                                    '<div class="min-w-0 flex-1"><div class="text-[11px] text-accent-300 font-medium">'+esc(friendly(ua))+(i===0?' <span class="text-[9px] uppercase text-dark-500">· fixed uses this</span>':'')+'</div>'+
+                                    '<div class="mono text-[10px] text-dark-400 break-all">'+esc(ua)+'</div></div>'+
+                                    '<button type="button" class="ua-del shrink-0 text-dark-500 hover:text-danger" data-i="'+i+'" title="remove">✕</button></div>';
+                            });
+                            list.innerHTML = h;
+                        }
+                        list.addEventListener('click', function(e){ var b=e.target.closest('.ua-del'); if(!b) return; var uas=parse(); uas.splice(parseInt(b.getAttribute('data-i'),10),1); sync(uas); });
+                        function add(v){ v=(v||'').trim(); if(!v) return; var uas=parse(); if(uas.indexOf(v)===-1){ uas.push(v); sync(uas); } }
+                        document.getElementById('uaAddBtn').addEventListener('click', function(){ add(addInput.value); addInput.value=''; addInput.focus(); });
+                        addInput.addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); add(addInput.value); addInput.value=''; } });
+                        document.getElementById('uaResetBtn').addEventListener('click', function(){ sync(DEFAULT_UAS.slice()); });
+                        document.getElementById('uaRawBtn').addEventListener('click', function(){
+                            if(ta.classList.contains('hidden')){ render(); ta.classList.remove('hidden'); editor.classList.add('hidden'); this.textContent='{{T "Edit as list"}}'; }
+                            else { ta.classList.add('hidden'); editor.classList.remove('hidden'); render(); this.textContent='{{T "Edit as text"}}'; }
+                        });
+                        ta.classList.add('hidden'); editor.classList.remove('hidden'); render(); // progressive enhancement
+                    })();
+                    </script>
                     <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-dark-300">
                         <span class="text-dark-400">{{T "Selection"}}:</span>
                         <label class="inline-flex items-center gap-1.5 cursor-pointer">

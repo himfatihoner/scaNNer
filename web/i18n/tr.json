@@ -3165,5 +3165,14 @@
   "Measures each module's most efficient concurrency by running real scans against the active workspace's targets. Most accurate, but takes tens of minutes and generates real traffic.": "Aktif workspace'in hedeflerine gerçek taramalar çalıştırarak her modülün en verimli eşzamanlılığını ölçer. En doğru yöntem ama onlarca dakika sürer ve gerçek trafik üretir.",
   "Start calibration": "Kalibrasyonu başlat",
   "Needs at least 3 targets in the active workspace": "Aktif workspace'te en az 3 hedef gerekir",
-  "have": "mevcut"
+  "have": "mevcut",
+  "User-Agents": "User-Agent'ler",
+  "Real, valid browser user-agents that scans present to targets — this pool replaces the old scaNNer fingerprint.": "Taramaların hedeflere sunduğu gerçek, geçerli tarayıcı user-agent'leri — bu havuz eski scaNNer parmak izinin yerini alır.",
+  "agents": "UA",
+  "Reset to recommended": "Önerilen'e sıfırla",
+  "Edit as text": "Metin olarak düzenle",
+  "Edit as list": "Liste olarak düzenle",
+  "Paste a user-agent and press Add…": "Bir user-agent yapıştırıp Ekle'ye bas…",
+  "No user-agents — scans fall back to the recommended set.": "User-agent yok — taramalar önerilen sete döner.",
+  "Add": "Ekle"
 }

@@ -1443,6 +1443,7 @@ func (h *Handler) ScansArchive(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 	data := h.baseData(r, "Settings - scaNNer", "settings")
 	data["Settings"] = h.db.GetSettings()
+	data["DefaultUserAgents"] = models.DefaultUserAgents // for the UA list editor's "reset to recommended"
 	data["HasRunning"] = h.db.HasRunningScans()
 	// SMTP test result (from the /settings/smtp-test redirect).
 	data["SMTPResult"] = r.URL.Query().Get("smtp_result")

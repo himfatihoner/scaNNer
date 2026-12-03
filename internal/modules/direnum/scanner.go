@@ -745,6 +745,12 @@ func scanTarget(target string, cfg ScanConfig, opts *shared.HTTPOptions, logFn f
 		logFn(fmt.Sprintf("[%s] Manual: seeded %d path(s) + their parent directories into the frontier", target, manualSeeded))
 	}
 
+	// Probe the homepage "/" itself (prepended so it runs first): otherwise "/" is
+	// only registered in the live view, never REQUESTED — its URL never shows as a
+	// finding and its HTML is never scraped for links. The processRequest `seen`
+	// gate dedups if "/" is later derived. Prepended on EVERY run so the request
+	// order (hence the resume watermark) stays stable.
+	requests = append([]reqItem{{path: "/", ext: ""}}, requests...)
 	totalReqs := len(requests)
 	tr.TotalRequests = totalReqs
 	logFn(fmt.Sprintf("[%s] Queued %d requests — starting brute-force with %d concurrent workers", target, totalReqs, cfg.Concurrency))
@@ -1192,6 +1198,55 @@ func scanTarget(target string, cfg ScanConfig, opts *shared.HTTPOptions, logFn f
 	dirScanSet("/", "scanning", len(requests))
 	dirScans[dirScanIdx["/"]].ReqDone = startIdx
 	mu.Unlock()
+	// Launch the same-FQDN web crawl CONCURRENTLY with the root brute force (it
+	// used to start only AFTER the whole root wordlist finished, inside the BFS
+	// phase — so on a big wordlist the spider never ran and its URLs never showed)
+	// and probe each discovered path LIVE as it is found, so spider URLs (e.g. a
+	// homepage-linked /Default.aspx) surface DURING the scan. spiderWG tracks the
+	// crawl; spiderProbeWG tracks the live probes it spawns; both are joined right
+	// before the final sort so no probe is still appending to `entries` then.
+	var spiderRunning atomic.Bool
+	var spiderWG sync.WaitGroup
+	var spiderProbeWG sync.WaitGroup
+	if cfg.Spider {
+		spiderRunning.Store(true)
+		spiderWG.Add(1)
+		go func() {
+			defer spiderWG.Done()
+			defer spiderRunning.Store(false)
+			runSpiderInto(target, cfg, opts, func(p string) {
+				if opts.Done() {
+					return
+				}
+				leaf, dirs := splitLeafAndDirs(p)
+				var probe *reqItem
+				mu.Lock()
+				added := enqueueDerived("", dirs) // dirs → pendingDirs for the BFS to brute-force into
+				if leaf != "" && leaf != "/" && !frontierSeen[leaf] && !matchesExclude(leaf) && !isSkipped(leaf) {
+					frontierSeen[leaf] = true // so the BFS drain / inline extractor won't re-queue it
+					ext := ""
+					if !strings.HasSuffix(leaf, "/") {
+						ext = extractExtFromPath(leaf)
+					}
+					probe = &reqItem{path: leaf, ext: ext}
+					totalReqs++
+					tr.TotalRequests = totalReqs
+					added = true
+				}
+				if added && spiderBudget > 0 {
+					spiderBudget--
+				}
+				mu.Unlock()
+				if probe != nil {
+					if emit != nil {
+						emit(1, 0, "") // count the live probe in the bar denominator (processRequest emits the done side)
+					}
+					processRequest(*probe, &spiderProbeWG, -1) // idx -1: not a root watermark request
+				}
+			})
+		}()
+		logFn(fmt.Sprintf("[%s] Web spider: active crawl started concurrently with the brute force — discovered paths are probed live", target))
+	}
 	rootDispatched := startIdx
 	for i := startIdx; i < len(requests); i++ {
 		if opts.Done() {
@@ -1288,31 +1343,11 @@ func scanTarget(target string, cfg ScanConfig, opts *shared.HTTPOptions, logFn f
 			logFn(fmt.Sprintf("[%s] Skip list: dropped %d director%s before recursion", target, skippedAtSeed, pluralY(skippedAtSeed)))
 		}
 
-		// Start the active same-FQDN web crawl concurrently (#2). It feeds every
-		// discovered dir/path into the same frontier the BFS drains, deduped.
-		// spiderRunning keeps the drain loop alive across momentarily-empty
-		// rounds until the crawl ends; opts.Ctx cancels it on pause/kill.
-		var spiderRunning atomic.Bool
-		var spiderWG sync.WaitGroup
-		if cfg.Spider {
-			spiderRunning.Store(true)
-			spiderWG.Add(1)
-			go func() {
-				defer spiderWG.Done()
-				defer spiderRunning.Store(false)
-				runSpiderInto(target, cfg, opts, func(p string) {
-					mu.Lock()
-					if spiderBudget > 0 {
-						leaf, dirs := splitLeafAndDirs(p)
-						if enqueueDerived(leaf, dirs) {
-							spiderBudget--
-						}
-					}
-					mu.Unlock()
-				})
-			}()
-			logFn(fmt.Sprintf("[%s] Web spider: active crawl started — feeding discovered paths into the scan frontier", target))
-		}
+		// (The same-FQDN web crawl was launched CONCURRENTLY with the root brute
+		// force above — spiderRunning/spiderWG/spiderProbeWG are function-scoped.
+		// The BFS below still drains the directories it discovers; discovered
+		// leaves are already probed live by the crawl callback, so they are not
+		// re-queued here, only their parent directories.)
 
 		for depth := 1; depth <= maxDepth && !opts.Done(); depth++ {
 			// Drain the frontier accumulated since the previous level: directories
@@ -1450,6 +1485,12 @@ func scanTarget(target string, cfg ScanConfig, opts *shared.HTTPOptions, logFn f
 		}
 	}
 
+	// Join the live crawl + every probe it spawned BEFORE sorting/reading
+	// `entries`, so no spider probe is still appending to it during the sort.
+	// This also covers the opts.Done()-skips-BFS path, where the BFS block's own
+	// tail Wait never runs. No-ops when Spider is off (nothing was added).
+	spiderWG.Wait()
+	spiderProbeWG.Wait()
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Path < entries[j].Path
 	})

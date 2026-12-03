@@ -512,8 +512,8 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 		return v / workers
 	}
 	base := cfg
-	base.ParallelHosts = false     // workers run the ordinary single-chunk path
-	base.UpdateTemplates = false   // done once below, not per worker
+	base.ParallelHosts = false   // workers run the ordinary single-chunk path
+	base.UpdateTemplates = false // done once below, not per worker
 	base.RateLimit = div(totalRate)
 	base.Concurrency = div(totalConc)
 	base.BulkSize = div(totalBulk)
@@ -685,6 +685,20 @@ func nucleiTemplateFlag(sel string) string {
 	return "-id"
 }
 
+// hostLabel renders a chunk's targets for a progress line: the first host plus
+// a "(+N more)" when the chunk holds several, so the stage card shows WHICH
+// host(s) nuclei is on right now instead of only a host-less aggregate count.
+func hostLabel(urls []string) string {
+	switch len(urls) {
+	case 0:
+		return "(no targets)"
+	case 1:
+		return urls[0]
+	default:
+		return fmt.Sprintf("%s (+%d more)", urls[0], len(urls)-1)
+	}
+}
+
 func scanChunk(ctx context.Context, urls []string, cfg ScanConfig, progress ProgressFunc, partial PartialFunc, doneBase, doneTotal int) *ScanResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -702,10 +716,10 @@ func scanChunk(ctx context.Context, urls []string, cfg ScanConfig, progress Prog
 				progress(0, "Updating Nuclei templates...")
 			}
 			// Audit fix: -ut (singular) was deprecated in nuclei v3; the
-		// modern equivalent is -update-templates / -ut (alias kept but
-		// emits a deprecation warning). Use the long form for clarity
-		// and forward-compat with nuclei v4+.
-		if err := shared.Command(ctx, "nuclei", "-update-templates", "-silent").Run(); err != nil && ctx.Err() == nil {
+			// modern equivalent is -update-templates / -ut (alias kept but
+			// emits a deprecation warning). Use the long form for clarity
+			// and forward-compat with nuclei v4+.
+			if err := shared.Command(ctx, "nuclei", "-update-templates", "-silent").Run(); err != nil && ctx.Err() == nil {
 				// Don't fail the whole scan — fall through and run with
 				// whatever templates already exist on disk — but emit a
 				// progress note so the operator sees the warning.
@@ -1061,7 +1075,7 @@ func scanChunk(ctx context.Context, urls []string, cfg ScanConfig, progress Prog
 						mu.Lock()
 						curFrac = float64(reqDone) / float64(reqTotal)
 						mu.Unlock()
-						emitProgress(fmt.Sprintf("→ Nuclei: %d/%d requests (%d%%)", reqDone, reqTotal, reqDone*100/reqTotal))
+						emitProgress(fmt.Sprintf("scanning %s · %d/%d requests (%d%%)", hostLabel(urls), reqDone, reqTotal, reqDone*100/reqTotal))
 					}
 				}
 			}
@@ -1089,6 +1103,10 @@ func scanChunk(ctx context.Context, urls []string, cfg ScanConfig, progress Prog
 	// line stopped the scanner and every later finding was lost, still
 	// reported as a clean "done").
 	scanner.Buffer(make([]byte, 1024*1024), 32*1024*1024)
+	// Name the host(s) this chunk is on right away so the stage card shows
+	// WHICH target nuclei is scanning (not just an aggregate), even before the
+	// first -stats line lands — tells "working on host X" apart from "hung".
+	emitProgress("nuclei · scanning " + hostLabel(urls))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || !strings.HasPrefix(line, "{") {

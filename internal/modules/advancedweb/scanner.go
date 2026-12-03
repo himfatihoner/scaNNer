@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"scanner/internal/capacity"
 	"scanner/internal/modules/cvematch"
 	"scanner/internal/modules/direnum"
 	"scanner/internal/modules/dnsenum"
@@ -24,6 +25,7 @@ import (
 	"scanner/internal/modules/wafdetect"
 	"scanner/internal/modules/whoisinfo"
 	"scanner/internal/modules/wpscan"
+	"scanner/internal/sysmon"
 )
 
 // hasDNSSubdomains reports whether DNS enumeration discovered any subdomains —
@@ -1128,10 +1130,9 @@ func Scan(cfg Config, opts *shared.HTTPOptions, concurrency int, cveLookup CVELo
 		}
 		// Aggressiveness preset (polite/normal/aggressive) sets rate-limit +
 		// concurrency + bulk-size together — the same mapping the standalone
-		// nuclei module uses. When no level is chosen we keep the historical
-		// behaviour: nuclei's own default rate limit + a >=25 concurrency floor
-		// (nuclei is a bulk scanner; the gentle web rate limit would turn a big
-		// scan into a multi-day one).
+		// nuclei module uses. When no level is chosen we size nuclei by its OWN
+		// calibrated/capacity profile (nuclei's own default rate limit + a machine-
+		// aware -c), NOT the per-stage web concurrency.
 		nucleiCfg := nuclei.ScanConfig{Severity: severities, Opts: opts}
 		// A single-finding rescan narrows the stage to just the template(s) that
 		// produced the finding being verified, so re-checking one nuclei hit runs
@@ -1143,7 +1144,13 @@ func Scan(cfg Config, opts *shared.HTTPOptions, concurrency int, cveLookup CVELo
 			rl, conc, bulk := nuclei.LevelSettings(cfg.NucleiLevel)
 			nucleiCfg.RateLimit, nucleiCfg.Concurrency, nucleiCfg.BulkSize = rl, conc, bulk
 		} else {
-			nucleiConc := concurrency
+			// Size nuclei by its OWN capacity profile (ClassToolRate), exactly like
+			// the standalone module (capacity.Recommend("nuclei")) — NOT the per-stage
+			// web concurrency, which (default 30) was capping the nuclei stage
+			// regardless of deep calibration. This is what makes calibrating nuclei
+			// actually speed up the suite's nuclei stage. Keep the >=25 floor so a
+			// small-box recommendation never crawls.
+			nucleiConc := capacity.Recommend("nuclei", sysmon.ReadLimits())
 			if nucleiConc < 25 {
 				nucleiConc = 25
 			}

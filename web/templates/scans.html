@@ -112,6 +112,13 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     applyScanFilter();
 });
+// Back/Forward can restore /scans from the browser's bfcache — a DOM snapshot
+// taken BEFORE the latest scan launched — so a just-created scan is missing.
+// Reload from the server on a bfcache restore. Guarded by e.persisted (true only
+// on a real bfcache restore), so normal forward navigation never reloads (no
+// loop). location.reload() re-issues a GET (no form-resend) and /scans is the
+// BLOB-free lite list, so it is cheap.
+window.addEventListener('pageshow', function(e){ if (e.persisted) location.reload(); });
 </script>
 {{if .HasRunning}}
 <script>

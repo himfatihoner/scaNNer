@@ -1463,6 +1463,10 @@ func filterModuleInfos(in []modules.ModuleInfo, allowed map[string]bool) []modul
 }
 
 func (h *Handler) Scans(w http.ResponseWriter, r *http.Request) {
+	// A just-launched scan must appear the instant the operator navigates Back
+	// here; no-store stops the browser serving a stale /scans history snapshot
+	// (complements the bfcache pageshow-reload in scans.html).
+	w.Header().Set("Cache-Control", "no-store")
 	data := h.baseData(r, "Scans - scaNNer", "scans")
 	ws := data["ActiveWorkspace"].(*models.Workspace)
 	scans, _ := h.db.ListScansLite(ws.ID, "")
@@ -1484,6 +1488,7 @@ func (h *Handler) Scans(w http.ResponseWriter, r *http.Request) {
 // loaded from ListArchivedScansLite and with IsArchive=true so the toolbar
 // can switch labels (Unarchive instead of Archive, etc.).
 func (h *Handler) ScansArchive(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store") // keep Back/Forward fresh (see Scans)
 	data := h.baseData(r, "Scans (Archive) - scaNNer", "scans")
 	ws := data["ActiveWorkspace"].(*models.Workspace)
 	scans, _ := h.db.ListArchivedScansLite(ws.ID)

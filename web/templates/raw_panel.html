@@ -185,11 +185,11 @@ document.addEventListener('DOMContentLoaded', function() { decoratePresWithCopy(
 .copycol-btn:hover { opacity:1; }
 .copycol-btn.copied { color:#22c55e; opacity:1; }
 .copycol-btn svg { width:12px; height:12px; }
-.copyval-float { position:fixed; z-index:70; width:20px; height:20px; display:none; align-items:center; justify-content:center; background:#1f2937; border:1px solid #475569; border-radius:5px; color:#cbd5e1; cursor:pointer; padding:0; box-shadow:0 1px 4px rgba(0,0,0,.45); }
+.copyval-float { position:fixed; z-index:70; width:20px; height:20px; display:none; align-items:center; justify-content:center; background:rgba(31,41,55,.90); backdrop-filter:blur(2px); -webkit-backdrop-filter:blur(2px); border:1px solid #475569; border-radius:5px; color:#cbd5e1; cursor:pointer; padding:0; box-shadow:0 1px 4px rgba(0,0,0,.45); }
 .copyval-float:hover { color:#fff; background:#334155; }
 .copyval-float.copied { color:#22c55e; border-color:#22c55e; }
 .copyval-float svg { width:12px; height:12px; pointer-events:none; }
-html.light .copyval-float { background:#ffffff; border-color:#cbd5e1; color:#475569; }
+html.light .copyval-float { background:rgba(255,255,255,.90); border-color:#cbd5e1; color:#475569; }
 html.light .copyval-float:hover { background:#f1f5f9; color:#0f172a; }
 </style>
 <script>
@@ -268,12 +268,15 @@ html.light .copyval-float:hover { background:#f1f5f9; color:#0f172a; }
   function place(b, left, top){ b.style.left=left+'px'; b.style.top=top+'px'; b.style.display='inline-flex'; }
   function showFor(el, val, rowVal){
     ensureBtn(); fval=val; rval=rowVal||''; clearTimeout(hideT);
-    var r=el.getBoundingClientRect(), bw=20, bh=20;
-    var left=Math.max(4, Math.min(r.right-bw-2, window.innerWidth-bw-4));
+    var r=el.getBoundingClientRect(), bw=20, bh=20, gap=2;
+    // Keep BOTH pills on the row's vertical centerline so neither spills past a
+    // short (~32px) row into the next one (the old code stacked the row pill
+    // +22px BELOW the cell pill → it overflowed every single-line row). The cell
+    // pill hugs the cell's right inner edge; the row pill sits just to its LEFT.
     var top=Math.max(4, Math.min(r.top+(r.height-bh)/2, window.innerHeight-bh-4));
+    var left=Math.max(4, Math.min(r.right-bw-gap, window.innerWidth-bw-4));
     place(fbtn, left, top);
-    // Row button stacks just below the cell button, only for table cells.
-    if(rowVal){ place(rbtn, left, Math.min(top+bh+2, window.innerHeight-bh-4)); }
+    if(rowVal){ place(rbtn, Math.max(4, left-(bw+gap)), top); }
     else if(rbtn){ rbtn.style.display='none'; }
   }
   // rowValue joins a row's cells (dataset-clean value where available) as TSV so

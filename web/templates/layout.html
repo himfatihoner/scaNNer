@@ -16,10 +16,10 @@
          page unstyled — SVG icons rendered as viewport-sized blobs and
          all utility classes were no-ops. Bundled locally so the UI
          survives any future external-CDN outage too. */}}
-    <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/app.css?v={{assetVer}}">
     <link rel="preload" href="/static/fonts/inter-latin-400.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/fonts/inter-latin-ext-400.woff2" as="font" type="font/woff2" crossorigin>
-    <script src="/static/js/htmx.min.js"></script>
+    <script defer src="/static/js/htmx.min.js?v={{assetVer}}"></script>
     <script>
         // Apply persisted theme + UI scale BEFORE the body renders, to avoid flash.
         (function() {

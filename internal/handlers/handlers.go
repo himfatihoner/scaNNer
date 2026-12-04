@@ -3,7 +3,9 @@ package handlers
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -13,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -275,9 +278,32 @@ func scanConfigRows(configJSON string) []ConfigKV {
 	return rows
 }
 
+// computeAssetVersion returns a short cache-busting token for the static assets
+// whose URLs carry ?v= — a 12-hex prefix of sha256(app.css bytes + htmx.min.js
+// bytes). Computed once at startup, so any rebuild of those files (or a restart /
+// self-update re-exec) yields a new token and the browser re-fetches, while
+// /static stays immutable-cacheable. Unreadable (broken install) → a per-restart
+// time token so URLs still bust rather than pinning a stale cache forever.
+func computeAssetVersion(staticDir string) string {
+	h := sha256.New()
+	read := false
+	for _, f := range []string{"css/app.css", "js/htmx.min.js"} {
+		if b, err := os.ReadFile(filepath.Join(staticDir, f)); err == nil {
+			h.Write(b)
+			read = true
+		}
+	}
+	if !read {
+		return strconv.FormatInt(time.Now().Unix(), 36)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
 func New(registry *modules.Registry, db *database.DB, templateDir string) (*Handler, error) {
 	// Translation catalogs live in web/i18n (sibling of the templates dir).
 	i18n.Load(filepath.Join(filepath.Dir(templateDir), "i18n"))
+	// Cache-busting token for the ?v= on /static CSS+JS URLs (see computeAssetVersion).
+	assetVer := computeAssetVersion(filepath.Join(filepath.Dir(templateDir), "static"))
 	// buildFuncMap produces one FuncMap per language. Text-emitting funcs are
 	// bound to `lang`; language-neutral funcs are identical across languages.
 	buildFuncMap := func(lang string) template.FuncMap {
@@ -300,7 +326,11 @@ func New(registry *modules.Registry, db *database.DB, templateDir string) (*Hand
 			"moduleDisplayName": func(m string) string { return i18n.T(lang, models.ModuleDisplayName(m)) },
 			"isVulnEmitter":     modules.IsVulnEmitter,
 			// icon renders an inline SVG (Lucide) by name; see internal/handlers/icons.go.
-			"icon":       renderIcon,
+			"icon": renderIcon,
+			// assetVer is the cache-busting token for /static CSS+JS ?v= URLs. Same
+			// value for every language (captured from the startup-computed assetVer);
+			// available in login.html too (which renders without the full baseData).
+			"assetVer":   func() string { return assetVer },
 			"userLocked": func(u models.User) bool { n := time.Now(); return u.LoginLocked(n) || u.TwoFactorLocked(n) },
 			// assetKey is the bare, scheme-stripped host used as the /assets/<key>
 			// path — linking with a raw "https://host" would put "://" in the URL

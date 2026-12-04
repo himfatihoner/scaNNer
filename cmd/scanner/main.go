@@ -459,7 +459,7 @@ func main() {
 
 	// Static files
 	fs := http.FileServer(http.Dir("web/static"))
-	http.Handle("/static/", http.StripPrefix("/static/", fs))
+	http.Handle("/static/", cacheControl(http.StripPrefix("/static/", fs)))
 	// Serve the browser's automatic /favicon.ico probe (the templates also link
 	// the SVG/PNG icons explicitly; this covers the bare request + old tabs).
 	http.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
@@ -905,6 +905,11 @@ func main() {
 	// handler ever runs. The /login, /logout, /static and favicon paths are
 	// allow-listed inside the middleware.
 	handler = h.AuthMiddleware(handler)
+	// Outermost wrap: transparent gzip for text responses (dynamic pages, /static
+	// css+js, login). Compresses the multi-MB result pages + app.css/htmx that were
+	// sent uncompressed on every load. Skips cyberchef / Range / incompressible
+	// types internally; never reorder the pprof/CSRF/Auth wraps above.
+	handler = gzipMiddleware(handler)
 
 	srv := &http.Server{
 		Addr:              ":" + port,

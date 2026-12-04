@@ -138,14 +138,33 @@ func gzipMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// cyberchefCSP locks down the self-hosted CyberChef iframe so it can never send
+// data (or the server's own IP, which appears in its blob: error URLs) to an
+// external origin. It restricts ONLY connect-src (fetch / XHR / WebSocket /
+// EventSource / sendBeacon — the sole exfiltration vectors) to same-origin + the
+// blob:/data: schemes CyberChef uses for its workers and in-memory data.
+//
+// Everything else (script, eval, workers, wasm, styles, images, fonts) is left
+// UNSPECIFIED on purpose: with no default-src fallback, an unspecified directive
+// is unrestricted, so CyberChef's engine — which relies on unsafe-eval, blob
+// workers and wasm — keeps working untouched. That makes this a near-zero-risk
+// hardening: it can only block a deliberate external fetch (the "HTTP request"
+// operation etc.), which is exactly what a leak-averse operator wants blocked.
+// frame-ancestors 'self' additionally stops any external page from framing it.
+const cyberchefCSP = "connect-src 'self' blob: data:; frame-ancestors 'self'"
+
 // cacheControl marks /static responses immutable for a year. Safe because the
 // assets that change between deploys (app.css, htmx.min.js) carry a ?v=<hash> that
 // changes with their content — a new build is a new cache key — while fonts,
 // favicons and the cyberchef bundle are vendored and stable. Eliminates the
-// per-navigation 304 conditional-GET round-trip on every static asset.
+// per-navigation 304 conditional-GET round-trip on every static asset. It also
+// applies cyberchefCSP to the /static/cyberchef/ subtree.
 func cacheControl(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if strings.HasPrefix(r.URL.Path, "/static/cyberchef/") {
+			w.Header().Set("Content-Security-Policy", cyberchefCSP)
+		}
 		next.ServeHTTP(w, r)
 	})
 }

@@ -775,6 +775,7 @@ document.addEventListener('DOMContentLoaded', function() {
         </svg>
         <h3 class="text-sm font-semibold text-white">{{T "Findings"}}</h3>
         <span class="text-[10px] text-dark-500">{{T "every discovery across all scans, with detection dates"}}</span>
+        {{if .FindingsTruncated}}<span class="text-[10px] text-amber-400/80" title="{{T `This asset matched very large scan results; only the most recent were parsed to keep the page fast. Open any past scan from the list below for its full findings.`}}">· {{T "older large scans omitted for speed"}}</span>{{end}}
         {{with .FindingSet}}
         <div class="ml-auto flex items-center gap-1.5">
             {{if .CritCount}}<span class="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300">{{T "Crit %d" .CritCount}}</span>{{end}}

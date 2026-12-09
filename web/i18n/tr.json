@@ -2779,6 +2779,8 @@
   "errors /s": "hatalar /sn",
   "every connection scaNNer makes (including DNS) exits through the VPN or is dropped. The strictest leak protection.": "scaNNer'ın yaptığı her bağlantı (DNS dahil) VPN üzerinden çıkar ya da düşürülür. En katı sızıntı koruması.",
   "every discovery across all scans, with detection dates": "tüm taramalardaki her keşif, tespit tarihleriyle birlikte",
+  "older large scans omitted for speed": "hız için eski büyük taramalar atlandı",
+  "This asset matched very large scan results; only the most recent were parsed to keep the page fast. Open any past scan from the list below for its full findings.": "Bu varlık çok büyük tarama sonuçlarıyla eşleşti; sayfa hızlı kalsın diye yalnızca en yeniler ayrıştırıldı. Tam bulgular için aşağıdaki listeden herhangi bir geçmiş taramayı açın.",
   "evil.<host> subdomain trust": "evil.<host> alt alan güveni",
   "example.com  ·  https://example.com/app  ·  (raw IPs not supported)": "example.com  ·  https://example.com/app  ·  (düz IP'ler desteklenmiyor)",
   "example.com  ·  https://example.com/app  ·  192.0.2.10": "example.com  ·  https://example.com/app  ·  192.0.2.10",

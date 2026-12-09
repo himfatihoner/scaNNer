@@ -2470,6 +2470,35 @@ func (d *DB) GetScanMeta(id string) (*models.Scan, error) {
 	return &s, err
 }
 
+// ScanResultSizes returns the byte length of each scan's result blob WITHOUT
+// loading the blobs — SQLite computes length() server-side. The asset detail page
+// uses it to budget how much result JSON it parses, since a single advancedweb
+// result can be 200+ MB and a heavily re-scanned asset matches dozens of scans.
+func (d *DB) ScanResultSizes(ids []string) map[string]int64 {
+	out := make(map[string]int64, len(ids))
+	if len(ids) == 0 {
+		return out
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := d.Query(`SELECT id, length(result) FROM scans WHERE id IN (`+ph+`)`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var sz int64
+		if rows.Scan(&id, &sz) == nil {
+			out[id] = sz
+		}
+	}
+	return out
+}
+
 func (d *DB) DeleteScan(id string) error {
 	_, err := d.Exec(`DELETE FROM scans WHERE id = ?`, id)
 	return err

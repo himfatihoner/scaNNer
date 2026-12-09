@@ -576,7 +576,6 @@ func (h *Handler) AssetDetail(w http.ResponseWriter, r *http.Request) {
 	var latest time.Time
 	running := 0
 	totalScans := 0
-	matchedIDs := make([]string, 0, 8)
 	// Discovery-capable modules can surface a host that was NEVER an explicit
 	// target (a dnsenum subdomain / httpxfind live service found from a seed
 	// domain). For those, also match when the asset is a subdomain of a bare
@@ -615,7 +614,6 @@ func (h *Handler) AssetDetail(w http.ResponseWriter, r *http.Request) {
 			groupsByModule[s.Module] = g
 		}
 		g.Scans = append(g.Scans, s)
-		matchedIDs = append(matchedIDs, s.ID)
 	}
 
 	groups := make([]AssetScanGroup, 0, len(groupsByModule))
@@ -638,12 +636,36 @@ func (h *Handler) AssetDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Now load Result only for the scans that actually touched this asset.
-	// extractTargetFindings reads s.Result for module-specific parsers.
-	fullScans := make([]models.Scan, 0, len(matchedIDs))
-	for _, id := range matchedIDs {
-		if s, err := h.db.GetScan(id); err == nil {
-			fullScans = append(fullScans, *s)
+	// Load + parse Result newest-first, up to a per-module byte budget.
+	// extractTargetFindings parses s.Result with module-specific parsers. An asset
+	// on a heavily re-scanned domain matches dozens of scans — discovery-subdomain
+	// matching folds every advancedweb/dnsenum run of a parent domain into a
+	// subdomain's page — and a single advancedweb result can be 200+ MB, so loading
+	// + JSON-parsing every match cost ~13 s and multiple GB of RAM (measured on a
+	// 29-scan domain). Normal workspaces (small results) stay fully aggregated;
+	// only a bloated module is capped to its most recent scan(s). The full
+	// per-module scan history stays listed in Groups below, so nothing is hidden.
+	const assetParseBudget = 96 << 20 // 96 MB of parsed result per module
+	sizeIDs := make([]string, 0, 32)
+	for _, g := range groups {
+		for _, s := range g.Scans {
+			sizeIDs = append(sizeIDs, s.ID)
+		}
+	}
+	sizes := h.db.ScanResultSizes(sizeIDs)
+	fullScans := make([]models.Scan, 0, len(groups))
+	findingsTruncated := false
+	for _, g := range groups {
+		used := int64(0)
+		for i, sc := range g.Scans { // g.Scans is sorted newest-first
+			if i > 0 && used+sizes[sc.ID] > assetParseBudget {
+				findingsTruncated = true
+				break
+			}
+			if s, err := h.db.GetScan(sc.ID); err == nil {
+				fullScans = append(fullScans, *s)
+				used += sizes[sc.ID]
+			}
 		}
 	}
 
@@ -668,5 +690,6 @@ func (h *Handler) AssetDetail(w http.ResponseWriter, r *http.Request) {
 	data["WSTargetType"] = wsTargetType
 	data["Related"] = related
 	data["FindingSet"] = h.extractTargetFindings(asset, fullScans)
+	data["FindingsTruncated"] = findingsTruncated
 	h.render(w, "layout", data)
 }

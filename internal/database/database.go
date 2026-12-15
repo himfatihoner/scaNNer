@@ -603,31 +603,6 @@ func (d *DB) migrate() error {
 	)`); err != nil {
 		return fmt.Errorf("create sessions: %w", err)
 	}
-	// Reconcile the sessions table for DBs created by an older binary. CREATE
-	// TABLE IF NOT EXISTS never alters an existing table, and the schema string
-	// has no ALTERs, so a sessions table created before the 2FA columns were added
-	// is missing otp_hash / otp_expires (and possibly state/ip/...). Every login
-	// then fails its INSERT with "no such column" and the operator only sees the
-	// generic "Could not start session. Try again." Add any missing column, same
-	// idempotent pragma_table_info pattern as the scans migrations above. Names
-	// are code constants (no injection); NOT NULL columns carry a constant default
-	// so the ALTER succeeds even if the table already has rows.
-	for _, c := range []struct{ name, ddl string }{
-		{"state", "ALTER TABLE sessions ADD COLUMN state TEXT NOT NULL DEFAULT 'active'"},
-		{"otp_hash", "ALTER TABLE sessions ADD COLUMN otp_hash TEXT NOT NULL DEFAULT ''"},
-		{"otp_expires", "ALTER TABLE sessions ADD COLUMN otp_expires DATETIME"},
-		{"last_seen_at", "ALTER TABLE sessions ADD COLUMN last_seen_at DATETIME"},
-		{"ip", "ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''"},
-		{"user_agent", "ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''"},
-	} {
-		var has int
-		d.Get(&has, "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='"+c.name+"'")
-		if has == 0 {
-			if _, err := d.Exec(c.ddl); err != nil {
-				return fmt.Errorf("reconcile sessions.%s: %w", c.name, err)
-			}
-		}
-	}
 	d.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`)
 
 	// permissions: one row grants (user, workspace, module). Absence = deny.

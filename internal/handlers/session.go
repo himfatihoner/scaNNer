@@ -117,10 +117,11 @@ func (h *Handler) issueSession(w http.ResponseWriter, r *http.Request, userID, s
 		UserAgent: r.UserAgent(),
 	}
 	if err := h.db.CreateSession(s); err != nil {
-		// Surface the REAL reason (the handler only shows the generic "Could not
-		// start session"). A persistent failure here is almost always a schema
-		// drift ("no such column: otp_hash" on a pre-2FA DB — reconciled at
-		// startup now) or a DB-level problem (locked / read-only / disk full).
+		// Surface the REAL reason — the handler only shows the generic "Could not
+		// start session. Try again." A failure here is a DB write problem: most
+		// often a FULL DISK (SQLite can't extend the WAL), a locked or read-only
+		// DB, or disk I/O. Logging it turns a dead-end generic message into an
+		// actionable server-log line.
 		log.Printf("auth: CreateSession failed (user=%s state=%s): %v", userID, state, err)
 		return nil, err
 	}

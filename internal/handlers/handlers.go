@@ -1579,6 +1579,9 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 	}
 	// VACUUM result flash from /settings/vacuum redirect.
 	data["VacuumResult"] = r.URL.Query().Get("vacuum")
+	// Re-compress result flash from /settings/recompress redirect.
+	data["RecompressResult"] = r.URL.Query().Get("recompress")
+	data["RecompressFreedMB"] = r.URL.Query().Get("freedmb")
 	// Network Tuning panel: current sysctls vs recommended + helper availability.
 	nt := netTuneData(r)
 	data["NetTune"] = nt
@@ -1605,6 +1608,25 @@ func (h *Handler) SettingsVacuum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/settings?vacuum=done", http.StatusSeeOther)
+}
+
+// SettingsRecompress is the lossless shrink button: it rewrites historical scans
+// whose result is still stored uncompressed as gzip blobs (nothing is deleted or
+// trimmed — the JSON is byte-identical after a decode). POST-only; redirects back
+// with a flash reporting how many rows it compressed and roughly how much space
+// VACUUM can now reclaim. Freed pages are returned to the OS only by a subsequent
+// VACUUM, so the flash points the operator there next.
+func (h *Handler) SettingsRecompress(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		return
+	}
+	n, freed, err := h.db.RecompressResults()
+	if err != nil {
+		http.Redirect(w, r, "/settings?recompress=error", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/settings?recompress=%d&freedmb=%d", n, freed/(1024*1024)), http.StatusSeeOther)
 }
 
 // SettingsSave handles POST to save settings

@@ -1450,6 +1450,20 @@
 
         <div class="border-t border-dark-800 pt-4 flex items-start justify-between gap-4">
             <div class="text-[11px] text-dark-500 max-w-md">
+                <p class="text-dark-300 font-semibold mb-1">{{T "Re-compress stored results"}}</p>
+                <p>{{T "Rewrites old scan results that are still stored uncompressed as gzip — lossless (nothing is deleted or trimmed; what you see is unchanged), typically 10–20× smaller on disk. Run this first, then VACUUM to reclaim the freed space. Safe to re-run."}}</p>
+                {{if .RecompressResult}}{{if eq .RecompressResult "error"}}<p class="text-danger mt-1">{{icon "x" "w-3.5 h-3.5 mr-1"}}{{T "Re-compress failed — see server log."}}</p>{{else}}<p class="text-success mt-1">{{icon "check" "w-3.5 h-3.5 mr-1"}}{{T "Re-compressed"}} {{.RecompressResult}} {{T "result(s)"}}{{if .RecompressFreedMB}} (~{{.RecompressFreedMB}} MB){{end}}. {{T "Now run VACUUM to reclaim the space on disk."}}</p>{{end}}{{end}}
+            </div>
+            <form action="/settings/recompress" method="POST" onsubmit="return confirm('{{T `Re-compress stored results now? Lossless, but processes large results one at a time — avoid running during active scans.`}}');">
+                <button type="submit" {{if .HasRunning}}disabled{{end}}
+                        class="px-4 py-2 text-xs font-medium text-white bg-accent-600/80 hover:bg-accent-600 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                    {{T "Re-compress"}}
+                </button>
+            </form>
+        </div>
+
+        <div class="border-t border-dark-800 pt-4 flex items-start justify-between gap-4">
+            <div class="text-[11px] text-dark-500 max-w-md">
                 <p class="text-dark-300 font-semibold mb-1">VACUUM</p>
                 <p>{{T "Rebuilds the SQLite file to reclaim space from deleted rows. Safe but slow on a large DB (minutes for 1+ GB). Block the process — don't run during active scans."}}</p>
                 {{if eq .VacuumResult "done"}}<p class="text-success mt-1">{{icon "check" "w-3.5 h-3.5 mr-1"}}{{T "VACUUM completed."}}</p>{{end}}

@@ -39,7 +39,12 @@ type DB struct {
 // long-running load this combines with /tmp ulimit and surface as
 // 'too many open files'. Cap to a reasonable bound and recycle.
 func New(path string) (*DB, error) {
-	db, err := sqlx.Open("sqlite", path+"?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	// journal_size_limit caps the WAL FILE: after a checkpoint SQLite truncates it
+	// back to this size instead of leaving it as large as it ever grew. Without it
+	// the WAL had ballooned to 12 GB on a full disk (checkpoints couldn't write, so
+	// it grew unbounded); 256 MB is a generous ceiling that at-rest result
+	// compression keeps us far under anyway.
+	db, err := sqlx.Open("sqlite", path+"?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_size_limit(268435456)")
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
@@ -215,6 +220,21 @@ func (d *DB) migrate() error {
 	if hasConnCount == 0 {
 		if _, err := d.Exec(`ALTER TABLE scans ADD COLUMN open_connections_count INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("add open_connections_count column: %w", err)
+		}
+	}
+
+	// result_raw_bytes: the UNCOMPRESSED size of the result blob. The result
+	// column is now stored gzip-compressed at rest (encodeResult/decodeResult),
+	// so length(result) reports the on-disk size, not the parse size. The asset
+	// detail page budgets how much result JSON it parses by uncompressed size, so
+	// it reads this column instead. 0 on pre-compression rows, which are stored
+	// plain, so length(result) equals the uncompressed size for them (the
+	// ScanResultSizes fallback relies on this).
+	var hasRawBytes int
+	d.Get(&hasRawBytes, `SELECT COUNT(*) FROM pragma_table_info('scans') WHERE name='result_raw_bytes'`)
+	if hasRawBytes == 0 {
+		if _, err := d.Exec(`ALTER TABLE scans ADD COLUMN result_raw_bytes INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("add result_raw_bytes column: %w", err)
 		}
 	}
 
@@ -2171,12 +2191,13 @@ func (d *DB) FinalizeScan(id, result, msg string, status models.ScanStatus) {
 	sev, conn := scanstats.Compute(module, result)
 
 	now := time.Now()
+	rawBytes := len(result)
 	if _, err := d.Exec(
 		`UPDATE scans
 		    SET result = ?, progress_msg = ?, status = ?, finished_at = ?,
-		        severity_count = ?, open_connections_count = ?
+		        severity_count = ?, open_connections_count = ?, result_raw_bytes = ?
 		  WHERE id = ? AND status NOT IN ('cancelled')`,
-		result, msg, status, now, sev, conn, id,
+		encodeResult(result), msg, status, now, sev, conn, rawBytes, id,
 	); err != nil {
 		log.Printf("FinalizeScan(%s) failed: %v", id, err)
 	}
@@ -2204,6 +2225,9 @@ func (d *DB) MarkDoneUnlessCancelled(id string) {
 func (d *DB) ListPausedScans() ([]models.Scan, error) {
 	var scans []models.Scan
 	err := d.Select(&scans, `SELECT * FROM scans WHERE status = 'paused' AND archived = 0`)
+	for i := range scans {
+		scans[i].Result = decodeResult(scans[i].Result)
+	}
 	return scans, err
 }
 
@@ -2376,17 +2400,17 @@ func (d *DB) UpdateScanResult(id, result string) {
 		sev, conn := scanstats.Compute(module, result)
 		if _, err := d.Exec(
 			`UPDATE scans
-			    SET result = ?, severity_count = ?, open_connections_count = ?
+			    SET result = ?, severity_count = ?, open_connections_count = ?, result_raw_bytes = ?
 			  WHERE id = ? AND status NOT IN ('done','cancelled','error')`,
-			result, sev, conn, id,
+			encodeResult(result), sev, conn, len(result), id,
 		); err != nil {
 			log.Printf("UpdateScanResult(%s) failed: %v", id, err)
 		}
 		return
 	}
 	if _, err := d.Exec(
-		`UPDATE scans SET result = ? WHERE id = ? AND status NOT IN ('done','cancelled','error')`,
-		result, id,
+		`UPDATE scans SET result = ?, result_raw_bytes = ? WHERE id = ? AND status NOT IN ('done','cancelled','error')`,
+		encodeResult(result), len(result), id,
 	); err != nil {
 		log.Printf("UpdateScanResult(%s) failed: %v", id, err)
 	}
@@ -2430,7 +2454,7 @@ func (d *DB) BackfillScanStats() (int, error) {
 	}
 	updated := 0
 	for _, r := range rows {
-		sev, conn := scanstats.Compute(r.Module, r.Result)
+		sev, conn := scanstats.Compute(r.Module, decodeResult(r.Result))
 		if sev == 0 && conn == 0 {
 			// Genuinely empty; skip the write so we don't churn WAL.
 			continue
@@ -2454,6 +2478,7 @@ func (d *DB) UpdateScanConfig(id, config string) {
 func (d *DB) GetScan(id string) (*models.Scan, error) {
 	var s models.Scan
 	err := d.Get(&s, `SELECT * FROM scans WHERE id = ?`, id)
+	s.Result = decodeResult(s.Result)
 	return &s, err
 }
 
@@ -2470,10 +2495,14 @@ func (d *DB) GetScanMeta(id string) (*models.Scan, error) {
 	return &s, err
 }
 
-// ScanResultSizes returns the byte length of each scan's result blob WITHOUT
-// loading the blobs — SQLite computes length() server-side. The asset detail page
-// uses it to budget how much result JSON it parses, since a single advancedweb
-// result can be 200+ MB and a heavily re-scanned asset matches dozens of scans.
+// ScanResultSizes returns the UNCOMPRESSED byte length of each scan's result
+// blob WITHOUT loading the blobs — SQLite computes it server-side. The asset
+// detail page uses it to budget how much result JSON it parses (parse cost tracks
+// the uncompressed size), since a single advancedweb result can be 200+ MB and a
+// heavily re-scanned asset matches dozens of scans. Results are stored gzip-
+// compressed, so we read result_raw_bytes (the uncompressed size, set on every
+// write); pre-compression rows have it 0 but are stored plain, so length(result)
+// is their uncompressed size — hence the fallback.
 func (d *DB) ScanResultSizes(ids []string) map[string]int64 {
 	out := make(map[string]int64, len(ids))
 	if len(ids) == 0 {
@@ -2484,7 +2513,7 @@ func (d *DB) ScanResultSizes(ids []string) map[string]int64 {
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := d.Query(`SELECT id, length(result) FROM scans WHERE id IN (`+ph+`)`, args...)
+	rows, err := d.Query(`SELECT id, CASE WHEN result_raw_bytes > 0 THEN result_raw_bytes ELSE length(result) END FROM scans WHERE id IN (`+ph+`)`, args...)
 	if err != nil {
 		return out
 	}
@@ -2509,22 +2538,32 @@ func (d *DB) DeleteScan(id string) error {
 // provide archive-aware queries.
 func (d *DB) ListScans(workspaceID, module string) ([]models.Scan, error) {
 	var scans []models.Scan
+	var err error
 	if module != "" {
-		return scans, d.Select(&scans,
+		err = d.Select(&scans,
 			`SELECT * FROM scans WHERE workspace_id = ? AND module = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
 			workspaceID, module)
+	} else {
+		err = d.Select(&scans,
+			`SELECT * FROM scans WHERE workspace_id = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
+			workspaceID)
 	}
-	return scans, d.Select(&scans,
-		`SELECT * FROM scans WHERE workspace_id = ? AND archived = 0 AND origin = 'user' ORDER BY created_at DESC`,
-		workspaceID)
+	for i := range scans {
+		scans[i].Result = decodeResult(scans[i].Result)
+	}
+	return scans, err
 }
 
 // ListArchivedScans returns archived scans for a workspace.
 func (d *DB) ListArchivedScans(workspaceID string) ([]models.Scan, error) {
 	var scans []models.Scan
-	return scans, d.Select(&scans,
+	err := d.Select(&scans,
 		`SELECT * FROM scans WHERE workspace_id = ? AND archived = 1 ORDER BY created_at DESC`,
 		workspaceID)
+	for i := range scans {
+		scans[i].Result = decodeResult(scans[i].Result)
+	}
+	return scans, err
 }
 
 // scansLiteColumns is the projection used by the Lite-suffixed listers
@@ -2677,6 +2716,53 @@ func (d *DB) VacuumNow() error {
 		return fmt.Errorf("vacuum: %w", err)
 	}
 	return nil
+}
+
+// RecompressResults rewrites every historical scan whose result is still stored
+// UNCOMPRESSED (rows written before at-rest compression existed) as a gzip blob,
+// in place. It is LOSSLESS — the stored JSON is byte-identical after a decode, so
+// the UI and every consumer see exactly what they saw before; only the on-disk
+// size shrinks (typically 10-20x for the HTTP-heavy advancedweb/httpxfind blobs).
+//
+// This does NOT shrink the database FILE by itself: the freed pages become
+// reusable but are returned to the OS only by a subsequent VACUUM. Run this
+// first, then VacuumNow. Processes one row at a time to bound memory (a single
+// result can be 200+ MB), so it's a manual settings button, not a startup pass.
+// Idempotent: already-compressed rows (the "gz:" marker) and incompressible rows
+// are skipped, so it's safe to re-run. Returns the number of rows compressed and
+// the uncompressed-minus-stored bytes freed within the file.
+func (d *DB) RecompressResults() (compressed int, freed int64, err error) {
+	type sizeRow struct {
+		ID string `db:"id"`
+	}
+	var rows []sizeRow
+	// Big enough to be worth it AND not already compressed. Plain JSON never
+	// starts with the "gz:" marker (it starts with '{'/'['/'"'), so substr is an
+	// exact "is this row still uncompressed" test.
+	if err = d.Select(&rows, `SELECT id FROM scans
+	    WHERE length(result) >= ? AND substr(result,1,3) <> 'gz:'`, resultGzMinBytes); err != nil {
+		return 0, 0, err
+	}
+	for _, r := range rows {
+		var plain string
+		if e := d.Get(&plain, `SELECT result FROM scans WHERE id = ?`, r.ID); e != nil {
+			continue // row deleted mid-pass — skip
+		}
+		enc := encodeResult(plain)
+		if enc == plain {
+			continue // incompressible (or sub-threshold after a concurrent change) — leave as-is
+		}
+		// Direct write WITHOUT UpdateScanResult's terminal-state guard: these are
+		// finished (done/error/cancelled) rows that the guard would refuse. This
+		// only rewrites the stored encoding, never the logical result.
+		if _, e := d.Exec(`UPDATE scans SET result = ?, result_raw_bytes = ? WHERE id = ?`,
+			enc, len(plain), r.ID); e != nil {
+			continue
+		}
+		compressed++
+		freed += int64(len(plain) - len(enc))
+	}
+	return compressed, freed, nil
 }
 
 // MarkOrphanedScans flips any scan that was stuck in `running` / `pending`

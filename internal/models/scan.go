@@ -70,6 +70,12 @@ type Scan struct {
 	// Older rows backfilled at startup.
 	SeverityCount        int `db:"severity_count"         json:"severity_count"`
 	OpenConnectionsCount int `db:"open_connections_count" json:"open_connections_count"`
+
+	// ResultRawBytes is the UNCOMPRESSED size of the Result blob. Result is stored
+	// gzip-compressed at rest (database.encodeResult), so length(result) is the
+	// on-disk size; this preserves the parse size for the asset page's parse
+	// budget (ScanResultSizes). Internal bookkeeping — not part of the scan's JSON.
+	ResultRawBytes int64 `db:"result_raw_bytes" json:"-"`
 }
 
 // CommandLines splits the persisted Commands log into individual lines.

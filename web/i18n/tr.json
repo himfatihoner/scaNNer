@@ -3182,5 +3182,13 @@
   "Probes / items processed across all scans in the selected range · a proxy for tool activity, not literal HTTP requests": "Seçili aralıkta tüm taramalarda işlenen sonda/öğe sayısı · gerçek HTTP istekleri değil, araç etkinliğinin bir göstergesi",
   "Range total": "Aralık toplamı",
   "Scans in the selected range": "Seçili aralıktaki taramalar",
-  "Scans, severe findings (critical/high/medium), and new assets — in the selected range": "Seçili aralıkta taramalar, ciddi bulgular (kritik/yüksek/orta) ve yeni varlıklar"
+  "Scans, severe findings (critical/high/medium), and new assets — in the selected range": "Seçili aralıkta taramalar, ciddi bulgular (kritik/yüksek/orta) ve yeni varlıklar",
+  "Re-compress stored results": "Saklanan sonuçları yeniden sıkıştır",
+  "Rewrites old scan results that are still stored uncompressed as gzip — lossless (nothing is deleted or trimmed; what you see is unchanged), typically 10–20× smaller on disk. Run this first, then VACUUM to reclaim the freed space. Safe to re-run.": "Hâlâ sıkıştırılmamış olarak saklanan eski tarama sonuçlarını gzip ile yeniden yazar — kayıpsız (hiçbir şey silinmez veya kırpılmaz; gördüğünüz veri değişmez), diskte tipik olarak 10–20× daha küçük. Önce bunu, ardından boşalan alanı geri kazanmak için VACUUM çalıştırın. Tekrar çalıştırmak güvenlidir.",
+  "Re-compress failed — see server log.": "Yeniden sıkıştırma başarısız — sunucu günlüğüne bakın.",
+  "Re-compressed": "Yeniden sıkıştırıldı:",
+  "result(s)": "sonuç",
+  "Now run VACUUM to reclaim the space on disk.": "Şimdi diskteki alanı geri kazanmak için VACUUM çalıştırın.",
+  "Re-compress stored results now? Lossless, but processes large results one at a time — avoid running during active scans.": "Saklanan sonuçlar şimdi yeniden sıkıştırılsın mı? Kayıpsızdır ancak büyük sonuçları teker teker işler — aktif taramalar sırasında çalıştırmaktan kaçının.",
+  "Re-compress": "Yeniden sıkıştır"
 }

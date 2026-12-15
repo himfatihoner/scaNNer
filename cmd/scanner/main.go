@@ -510,6 +510,7 @@ func main() {
 	http.HandleFunc("/settings", h.Settings)
 	http.HandleFunc("/settings/save", h.SettingsSave)
 	http.HandleFunc("/settings/vacuum", h.SettingsVacuum)
+	http.HandleFunc("/settings/recompress", h.SettingsRecompress)
 	http.HandleFunc("/settings/api", h.SettingsAPI)
 	http.HandleFunc("/settings/smtp-test", h.SMTPTest)
 	http.HandleFunc("/settings/ntp-check", h.SettingsNTPCheck)

@@ -114,7 +114,11 @@ func (d *DB) ListNetworkEvents(f NetworkEventFilter) ([]models.NetworkEvent, err
 // those, and live capture covers the rest going forward).
 func (d *DB) ListScansForNetBackfill() ([]models.Scan, error) {
 	var ss []models.Scan
-	err := d.Select(&ss, `SELECT * FROM scans
+	// Lean projection: the backfill reads only id/progress_msg/timestamps — never
+	// the result/commands/console_log blobs. SELECT * pulled all three for up to
+	// 5000 rows (a result blob alone can be 200 MB), so select just what's used.
+	err := d.Select(&ss, `SELECT id, workspace_id, module, status, progress_msg,
+		started_at, finished_at, created_at FROM scans
 		WHERE status IN ('error','paused')
 		  AND (progress_msg LIKE 'killswitch:%'
 			OR progress_msg LIKE 'Paused — internet%'

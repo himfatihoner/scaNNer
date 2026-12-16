@@ -688,15 +688,32 @@ func nucleiTemplateFlag(sel string) string {
 // hostLabel renders a chunk's targets for a progress line: the first host plus
 // a "(+N more)" when the chunk holds several, so the stage card shows WHICH
 // host(s) nuclei is on right now instead of only a host-less aggregate count.
+// hostLabel names the domains in the chunk nuclei is scanning right now, so the
+// live stage line shows WHICH targets are in flight — not just the first one.
+// Distinct host[:port] in first-seen order (http+https of the same host collapse
+// to one entry); capped so a huge chunk stays one readable line.
 func hostLabel(urls []string) string {
-	switch len(urls) {
-	case 0:
+	if len(urls) == 0 {
 		return "(no targets)"
-	case 1:
-		return urls[0]
-	default:
-		return fmt.Sprintf("%s (+%d more)", urls[0], len(urls)-1)
 	}
+	seen := make(map[string]bool, len(urls))
+	hosts := make([]string, 0, len(urls))
+	for _, u := range urls {
+		h := hostOf(u)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		hosts = append(hosts, h)
+	}
+	if len(hosts) == 0 {
+		return urls[0]
+	}
+	const maxHosts = 12
+	if len(hosts) <= maxHosts {
+		return strings.Join(hosts, ", ")
+	}
+	return strings.Join(hosts[:maxHosts], ", ") + fmt.Sprintf(" (+%d more)", len(hosts)-maxHosts)
 }
 
 func scanChunk(ctx context.Context, urls []string, cfg ScanConfig, progress ProgressFunc, partial PartialFunc, doneBase, doneTotal int) *ScanResult {

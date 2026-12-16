@@ -249,9 +249,9 @@
              now (the completed count is the N/M bar above). ProgressMsg already
              carries the current target for every iterating stage. */}}
         {{if and (eq $status "running") $sr.ProgressMsg}}
-        <div class="mt-2 flex items-center gap-1.5 text-[10px] text-dark-400 mono">
-            <span class="w-1.5 h-1.5 rounded-full bg-accent-400 animate-pulse shrink-0"></span>
-            <span class="truncate" title="{{$sr.ProgressMsg}}">{{$sr.ProgressMsg}}</span>
+        <div class="mt-2 flex items-start gap-1.5 text-[10px] text-dark-400 mono">
+            <span class="w-1.5 h-1.5 mt-1 rounded-full bg-accent-400 animate-pulse shrink-0"></span>
+            <span class="break-all" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden" title="{{$sr.ProgressMsg}}">{{$sr.ProgressMsg}}</span>
         </div>
         {{end}}
 
@@ -355,9 +355,9 @@
     {{end}}
     {{/* Live current-target line — which host/URL is being scanned right now. */}}
     {{if and (eq $status "running") $sr $sr.ProgressMsg}}
-    <div class="mt-2 flex items-center gap-1.5 text-[11px] text-dark-400 mono">
-        <span class="w-1.5 h-1.5 rounded-full bg-accent-400 animate-pulse shrink-0"></span>
-        <span class="truncate" title="{{$sr.ProgressMsg}}">{{$sr.ProgressMsg}}</span>
+    <div class="mt-2 flex items-start gap-1.5 text-[11px] text-dark-400 mono">
+        <span class="w-1.5 h-1.5 mt-1 rounded-full bg-accent-400 animate-pulse shrink-0"></span>
+        <span class="break-all" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden" title="{{$sr.ProgressMsg}}">{{$sr.ProgressMsg}}</span>
     </div>
     {{end}}
 </div>

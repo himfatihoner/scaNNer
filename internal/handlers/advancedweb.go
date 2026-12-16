@@ -234,6 +234,7 @@ func (h *Handler) AdvancedWebRun(w http.ResponseWriter, r *http.Request) {
 		NucleiSeverities:     r.Form["nuclei_severities"],
 		NucleiLevel:          r.FormValue("nuclei_level"),
 		NucleiTechTargeted:   r.FormValue("nuclei_tech_targeted") == "on",
+		NucleiPerHost:        r.FormValue("nuclei_per_host") == "on",
 		TechDetectAggressive: r.FormValue("techdetect_aggressive") == "on",
 		WPScanSpeed:          r.FormValue("wpscan_speed"),
 		SecHeadersMethods:    r.Form["secheaders_methods"],
@@ -241,6 +242,11 @@ func (h *Handler) AdvancedWebRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, err := strconv.Atoi(r.FormValue("dnsenum_max_depth")); err == nil && v >= 1 && v <= 3 {
 		cfg.DNSEnumMaxDepth = v
+	}
+	// Per-host timeout (minutes); only meaningful when NucleiPerHost is set. Bound
+	// to a sane range so a typo can't set a multi-day per-host cap.
+	if v, err := strconv.Atoi(r.FormValue("nuclei_per_host_timeout")); err == nil && v >= 1 && v <= 240 {
+		cfg.NucleiPerHostTimeout = v
 	}
 	if v, err := strconv.Atoi(r.FormValue("httpx_concurrency")); err == nil && v >= 1 && v <= 1000 {
 		cfg.HTTPXConcurrency = v

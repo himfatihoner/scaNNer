@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"scanner/internal/modules/shared"
+	"scanner/internal/sysmon"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -490,6 +492,17 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	if workers < 1 {
 		workers = 1
 	}
+	// Each worker is a SEPARATE nuclei process that loads the full template set
+	// (~hundreds of MB). The real limit on safe concurrency is RAM, not the
+	// socket count — the budget is split ÷workers, so per-process connection load
+	// stays low. Cap the pool to what MemAvailable can hold so a roomy box ramps
+	// toward the ceiling and a tight box backs off instead of OOMing.
+	if mc := memWorkerCap(); mc < workers {
+		if progress != nil {
+			progress(0, fmt.Sprintf("nuclei · per-host: capping to %d concurrent workers for available memory (ceiling %d)", mc, workers))
+		}
+		workers = mc
+	}
 
 	// Resolve nuclei's own defaults first (a 0 means "nuclei default"), THEN
 	// divide by the worker count so the split is against a real number rather
@@ -517,9 +530,15 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	base.RateLimit = div(totalRate)
 	base.Concurrency = div(totalConc)
 	base.BulkSize = div(totalBulk)
-	// Each worker scans a single host, so a low per-host per-chunk cap is fine;
-	// keep the module default (a stuck host is skipped, the pool continues).
-	base.MaxDuration = defaultNucleiPerBatchCap
+	// Each worker scans a single host, so this is a TRUE per-host time budget: a
+	// stuck host is killed at this cap and the pool continues with the rest.
+	// Honor an explicit cfg.MaxDuration (the suite's "per-host timeout" field);
+	// otherwise the module default.
+	perHostCap := cfg.MaxDuration
+	if perHostCap <= 0 {
+		perHostCap = defaultNucleiPerBatchCap
+	}
+	base.MaxDuration = perHostCap
 
 	// Update templates ONCE up front — 50 concurrent `-update-templates` would
 	// hammer disk and race the shared template dir.
@@ -534,6 +553,7 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 
 	merged := &ScanResult{}
 	inflight := make([]*ScanResult, workers)
+	activeHosts := make(map[int]string, workers) // worker index -> host it's scanning now
 	var mu sync.Mutex
 	var completed, findings int
 	throttle := shared.NewPartialThrottler(2 * time.Second)
@@ -567,6 +587,20 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 			for u := range urlCh {
 				if ctx.Err() != nil {
 					return
+				}
+				// Name the host this worker just picked up so the live line shows
+				// WHICH hosts are in flight right now (not just a done count).
+				host := hostOf(u)
+				if host == "" {
+					host = u
+				}
+				mu.Lock()
+				activeHosts[wi] = host
+				startDone := completed
+				startLive := activeHostLabel(activeHosts)
+				mu.Unlock()
+				if progress != nil {
+					progress(startDone, fmt.Sprintf("nuclei · per-host · scanning %s · %d/%d done", startLive, startDone, total))
 				}
 				// Per-worker partial: publish this host's in-flight snapshot, then
 				// stream a throttled global view.
@@ -609,13 +643,19 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 					}
 				}
 				inflight[wi] = nil
+				delete(activeHosts, wi)
 				completed++
 				findings += crFindings
 				doneN, findN := completed, findings
+				liveN := activeHostLabel(activeHosts)
 				mu.Unlock()
 
 				if progress != nil {
-					progress(doneN, fmt.Sprintf("nuclei · parallel · %d/%d host(s) done · %d finding(s)", doneN, total, findN))
+					if liveN != "" {
+						progress(doneN, fmt.Sprintf("nuclei · per-host · scanning %s · %d/%d done · %d finding(s)", liveN, doneN, total, findN))
+					} else {
+						progress(doneN, fmt.Sprintf("nuclei · per-host · %d/%d done · %d finding(s)", doneN, total, findN))
+					}
 				}
 			}
 		}(wi)
@@ -648,7 +688,7 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	if out.Truncated && out.TruncateReason == "" {
 		out.TruncateReason = fmt.Sprintf(
 			"nuclei parallel-host scan: one or more hosts hit the %s per-host time cap and are INCOMPLETE; the rest finished. %d finding(s) across %d host(s).",
-			defaultNucleiPerBatchCap.Round(time.Minute), countFindings(out), total)
+			perHostCap.Round(time.Minute), countFindings(out), total)
 	}
 	if progress != nil {
 		if out.Truncated {
@@ -714,6 +754,53 @@ func hostLabel(urls []string) string {
 		return strings.Join(hosts, ", ")
 	}
 	return strings.Join(hosts[:maxHosts], ", ") + fmt.Sprintf(" (+%d more)", len(hosts)-maxHosts)
+}
+
+// activeHostLabel renders the hosts currently in flight (per-host mode), distinct
+// and sorted (stable order so the live line doesn't flicker as the worker map
+// iterates). Capped so a large pool stays one readable line.
+func activeHostLabel(m map[int]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	seen := make(map[string]bool, len(m))
+	hosts := make([]string, 0, len(m))
+	for _, h := range m {
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	const maxHosts = 12
+	if len(hosts) <= maxHosts {
+		return strings.Join(hosts, ", ")
+	}
+	return strings.Join(hosts[:maxHosts], ", ") + fmt.Sprintf(" (+%d more)", len(hosts)-maxHosts)
+}
+
+// nucleiProcMemMB is a conservative estimate of one nuclei process's resident
+// memory with the full template set loaded. Per-host mode spawns one process per
+// concurrent host, and template-loading memory is a fixed cost regardless of the
+// (divided) scan budget — so RAM, not sockets, is what bounds safe concurrency.
+const nucleiProcMemMB = 384
+
+// memWorkerCap bounds the per-host worker pool to what MemAvailable can hold
+// (~half of available, leaving the rest for the main process + result buffers),
+// so a roomy box ramps toward the ceiling and a tight box backs off instead of
+// OOMing. Returns the ceiling unconstrained when the memory read fails.
+func memWorkerCap() int {
+	m := sysmon.ReadMemory()
+	if m.AvailableBytes <= 0 {
+		return parallelHostWorkers
+	}
+	availMB := m.AvailableBytes >> 20
+	cap := int(availMB / 2 / nucleiProcMemMB)
+	if cap < 1 {
+		cap = 1
+	}
+	return cap
 }
 
 func scanChunk(ctx context.Context, urls []string, cfg ScanConfig, progress ProgressFunc, partial PartialFunc, doneBase, doneTotal int) *ScanResult {

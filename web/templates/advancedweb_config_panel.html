@@ -160,7 +160,7 @@
                     {{else if eq . "low"}}bg-blue-500/15 text-blue-300
                     {{else}}bg-dark-700 text-dark-300{{end}}">{{.}}</span>{{else}}<span class="text-[11px] text-dark-500 italic">{{T "all severities (default)"}}</span>{{end}}
             </div>
-            <p class="text-[11px] text-dark-200 mt-1"><span class="mono">level={{if $cfg.NucleiLevel}}{{$cfg.NucleiLevel}}{{else}}normal{{end}}</span></p>
+            <p class="text-[11px] text-dark-200 mt-1"><span class="mono">level={{if $cfg.NucleiLevel}}{{$cfg.NucleiLevel}}{{else}}normal{{end}}</span>{{if $cfg.NucleiPerHost}} · <span class="mono text-accent-300">per-host{{if $cfg.NucleiPerHostTimeout}} {{$cfg.NucleiPerHostTimeout}}m{{end}}</span>{{end}}</p>
         </div>
         {{end}}
 

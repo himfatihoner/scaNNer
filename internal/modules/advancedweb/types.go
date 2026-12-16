@@ -165,6 +165,8 @@ type Config struct {
 	NucleiLevel        string   `json:"nuclei_level"`                   // aggressiveness: polite|normal|aggressive (rate/concurrency/bulk preset)
 	NucleiTemplateIDs  []string `json:"nuclei_template_ids,omitempty"`   // when set, run ONLY these templates (-t) — used by a single-finding rescan
 	NucleiTechTargeted bool     `json:"nuclei_tech_targeted,omitempty"` // tag each host with its detected-stack nuclei tags (from the in-suite techdetect output) + a generic baseline, so nuclei runs relevant templates per host
+	NucleiPerHost        bool `json:"nuclei_per_host,omitempty"`         // run nuclei one process per host (live per-host visibility + per-host timeout + slow-host isolation) instead of 10-at-a-time batches; heavier (each process reloads templates), memory-capped
+	NucleiPerHostTimeout int  `json:"nuclei_per_host_timeout,omitempty"` // per-host wall-clock cap in MINUTES when NucleiPerHost is set (0 = module default 45m)
 	TechDetectAggressive bool   `json:"techdetect_aggressive"` // run whatweb -a 3 on every live service (deeper, slower) instead of the fast prefetched path
 	WPScanSpeed        string   `json:"wpscan_speed"` // fast | normal | aggressive
 	SecHeadersMethods  []string `json:"secheaders_methods"`

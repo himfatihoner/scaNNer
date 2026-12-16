@@ -3190,5 +3190,8 @@
   "result(s)": "sonuç",
   "Now run VACUUM to reclaim the space on disk.": "Şimdi diskteki alanı geri kazanmak için VACUUM çalıştırın.",
   "Re-compress stored results now? Lossless, but processes large results one at a time — avoid running during active scans.": "Saklanan sonuçlar şimdi yeniden sıkıştırılsın mı? Kayıpsızdır ancak büyük sonuçları teker teker işler — aktif taramalar sırasında çalıştırmaktan kaçının.",
-  "Re-compress": "Yeniden sıkıştır"
+  "Re-compress": "Yeniden sıkıştır",
+  "Per-host mode (live host visibility + per-host timeout)": "Per-host modu (canlı host görünürlüğü + host-başına timeout)",
+  "Run nuclei one process per host instead of 10-at-a-time batches: the live line shows which host(s) are scanning now, each host gets its OWN time budget (a stuck host is killed without starving the others), and slow hosts are isolated. Heavier — each process reloads the template set — so the worker pool is auto-capped to available memory.": "nuclei'yi 10'lu partiler yerine her host için ayrı süreç çalıştırır: canlı satır o an hangi host(lar)ın tarandığını gösterir, her host KENDİ süre bütçesini alır (takılan host diğerlerini aç bırakmadan kesilir) ve yavaş hostlar izole edilir. Daha ağırdır — her süreç template setini yeniden yükler — bu yüzden worker havuzu kullanılabilir belleğe göre otomatik sınırlanır.",
+  "Per-host timeout (minutes)": "Host-başına süre (dakika)"
 }

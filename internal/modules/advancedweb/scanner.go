@@ -378,7 +378,14 @@ func Scan(cfg Config, opts *shared.HTTPOptions, concurrency int, cveLookup CVELo
 		tr := shared.NewProgressTracker(total, func(done, total int, msg string) {
 			resultMu.Lock()
 			sr.ProgressTotal = total
-			sr.ProgressDone = done
+			// Monotonic: per-host mode fires progress from many workers whose
+			// callbacks race after the lock is released, so a lower `done` can
+			// arrive after a higher one — clamp so the bar never ticks backward
+			// (also absorbs the one-shot command crumb's done=0). Each stage owns a
+			// fresh StageResult, so this only grows within a stage.
+			if done > sr.ProgressDone {
+				sr.ProgressDone = done
+			}
 			if msg != "" {
 				sr.ProgressMsg = msg
 			}
@@ -1179,6 +1186,19 @@ func Scan(cfg Config, opts *shared.HTTPOptions, concurrency int, cveLookup CVELo
 			}
 			if len(tbt) > 0 {
 				nucleiCfg.TagsByTarget = tbt
+			}
+		}
+		// Per-host mode (opt-in): one nuclei process per host instead of the
+		// default 10-at-a-time batches — gives a live "which host(s) are scanning
+		// now" line, a TRUE per-host timeout (a stuck host is killed at its own cap
+		// without starving the others), and slow-host isolation. Heavier than batch
+		// (each process reloads the template set), so scanParallelHosts memory-caps
+		// the worker pool. cfg.Concurrency (set above) is the TOTAL budget it splits
+		// across the active workers.
+		if cfg.NucleiPerHost {
+			nucleiCfg.ParallelHosts = true
+			if cfg.NucleiPerHostTimeout > 0 {
+				nucleiCfg.MaxDuration = time.Duration(cfg.NucleiPerHostTimeout) * time.Minute
 			}
 		}
 		// Stream Nuclei findings into the stage card AS THEY ARE FOUND (was nil →

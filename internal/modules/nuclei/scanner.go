@@ -112,16 +112,29 @@ const (
 	defaultNucleiPerBatchCap = 45 * time.Minute // safety cap for a SINGLE stuck chunk (skips just that chunk)
 )
 
-// parallelHostWorkers is how many hosts the opt-in parallel-host mode scans at
-// once (one nuclei process each). The configured network budget (rate-limit /
-// concurrency / bulk-size) is split across the ACTIVE workers so the aggregate
-// footprint matches a single normal scan — e.g. a 150 req/s budget over 50
-// workers is ~3 req/s each, 50×3 = 150 total. Fixed at 50 per the design; the
-// division is by the real worker count (min(50, hosts)) so the budget is
-// preserved even with fewer hosts. NB: 50 concurrent nuclei processes each load
-// the template set independently, so this trades CPU/RAM for wall-clock — the
-// memory governor remains the backstop.
+// parallelHostWorkers is the hard ceiling on how many hosts the opt-in
+// parallel-host mode scans at once (one nuclei process each). The actual worker
+// count is usually lower — bounded by available RAM (memWorkerCap) and by the
+// aggregate-concurrency cap below. NB: each concurrent process loads the template
+// set independently, so this trades CPU/RAM for wall-clock; the memory governor
+// is the backstop.
 const parallelHostWorkers = 50
+
+// Per-host budget. Earlier this mode DIVIDED the total network budget ÷workers,
+// which at a high worker count starved each host to concurrency 1 — every host
+// then took a very long time to COMPLETE (so "N/M done" crawled even though all
+// workers were busy). Instead each host now gets a fixed, usable budget and the
+// WORKER COUNT is bounded so the aggregate (workers × perHostConc) stays within
+// what the machine + targets can sustain. Coverage is IDENTICAL — concurrency /
+// rate only change how fast requests go out, never which templates run; pushing
+// them too high only risks our-side timeouts / target throttling (false
+// negatives), which the aggregate cap exists to prevent.
+const (
+	perHostConc      = 10 // templates run concurrently PER HOST
+	perHostRate      = 75 // requests/sec PER HOST
+	perHostBulk      = 10 // hosts-per-template batch PER HOST
+	perHostAggFactor = 6  // aggregate concurrency ceiling = this × the batch concurrency budget (operator opted into the heavier mode)
+)
 
 type ProgressFunc func(done int, msg string)
 type PartialFunc func(*ScanResult)
@@ -474,10 +487,11 @@ func scanByTechTags(ctx context.Context, urls []string, cfg ScanConfig, progress
 // scanParallelHosts runs the opt-in parallel-host sweep: a fixed pool of
 // parallelHostWorkers (capped at the host count) processes the URL list, one
 // host per nuclei process, so up to N hosts scan at once instead of the default
-// sequential batches. The configured network budget is DIVIDED across the
-// active workers (rate/conc/bulk ÷ workers, floored at 1) so the aggregate
-// throughput equals a single normal scan — the operator's chosen "network usage
-// level" is spread over the parallel hosts, not multiplied by them.
+// sequential batches. Each host gets a fixed, usable budget (perHostConc/Rate/
+// Bulk); the worker count is bounded by RAM (memWorkerCap) and by an aggregate-
+// concurrency ceiling (perHostAggFactor × the batch budget) so throughput goes UP
+// (the operator opted into the heavier mode) without starving any single host or
+// overwhelming the machine/targets. Coverage is identical to batch.
 //
 // deadRows (unreachable targets from Scan's preflight) are carried through and
 // prepended to the final result exactly as the sequential path does. Live
@@ -492,44 +506,32 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	if workers < 1 {
 		workers = 1
 	}
-	// Each worker is a SEPARATE nuclei process that loads the full template set
-	// (~hundreds of MB). The real limit on safe concurrency is RAM, not the
-	// socket count — the budget is split ÷workers, so per-process connection load
-	// stays low. Cap the pool to what MemAvailable can hold so a roomy box ramps
-	// toward the ceiling and a tight box backs off instead of OOMing.
+	// RAM cap: each worker is a SEPARATE nuclei process that loads the full
+	// template set (~hundreds of MB). Bound the pool to what MemAvailable can hold
+	// so a tight box backs off instead of OOMing.
 	if mc := memWorkerCap(); mc < workers {
-		if progress != nil {
-			progress(0, fmt.Sprintf("nuclei · per-host: capping to %d concurrent workers for available memory (ceiling %d)", mc, workers))
-		}
 		workers = mc
 	}
-
-	// Resolve nuclei's own defaults first (a 0 means "nuclei default"), THEN
-	// divide by the worker count so the split is against a real number rather
-	// than leaving each worker at the full default (which would multiply load
-	// by the worker count — the opposite of the intent).
-	totalRate, totalConc, totalBulk := cfg.RateLimit, cfg.Concurrency, cfg.BulkSize
-	if totalRate <= 0 {
-		totalRate = 150 // nuclei -rl default
+	// Aggregate cap: each host gets a fixed, usable budget (perHostConc) — NOT the
+	// total ÷workers, which starved hosts to concurrency 1 and made completions
+	// crawl. Bound the worker count so aggregate concurrency (workers × perHostConc)
+	// stays within perHostAggFactor × the batch concurrency budget. This scales
+	// with the machine (a higher calibrated/aggressive budget → more workers) while
+	// keeping load bounded so we don't DoS ourselves/the target into false
+	// negatives. Coverage is unchanged.
+	batchConc := cfg.Concurrency
+	if batchConc <= 0 {
+		batchConc = 25 // nuclei -c default
 	}
-	if totalConc <= 0 {
-		totalConc = 25 // nuclei -c default
-	}
-	if totalBulk <= 0 {
-		totalBulk = 25 // nuclei -bulk-size default
-	}
-	div := func(v int) int {
-		if v/workers < 1 {
-			return 1
-		}
-		return v / workers
+	if aggCap := (batchConc * perHostAggFactor) / perHostConc; aggCap >= 1 && aggCap < workers {
+		workers = aggCap
 	}
 	base := cfg
 	base.ParallelHosts = false   // workers run the ordinary single-chunk path
 	base.UpdateTemplates = false // done once below, not per worker
-	base.RateLimit = div(totalRate)
-	base.Concurrency = div(totalConc)
-	base.BulkSize = div(totalBulk)
+	base.RateLimit = perHostRate
+	base.Concurrency = perHostConc
+	base.BulkSize = perHostBulk
 	// Each worker scans a single host, so this is a TRUE per-host time budget: a
 	// stuck host is killed at this cap and the pool continues with the rest.
 	// Honor an explicit cfg.MaxDuration (the suite's "per-host timeout" field);
@@ -574,8 +576,8 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	}
 
 	if progress != nil {
-		progress(0, fmt.Sprintf("nuclei · parallel host mode — up to %d hosts at once, budget split ÷%d (-rl %d -c %d -bulk-size %d each)",
-			workers, workers, base.RateLimit, base.Concurrency, base.BulkSize))
+		progress(0, fmt.Sprintf("nuclei · per-host mode — up to %d host(s) at once, each at -rl %d -c %d -bulk-size %d (same coverage, bounded aggregate)",
+			workers, base.RateLimit, base.Concurrency, base.BulkSize))
 	}
 
 	urlCh := make(chan string)

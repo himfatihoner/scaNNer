@@ -530,11 +530,13 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	if phConc > 50 {
 		phConc = 50
 	}
-	// Worker pool size. Start from the ceiling or an explicit operator cap
-	// (MaxParallelHosts), then clamp to the host count and to whatever RAM can hold
-	// — each worker is a full nuclei process, so RAM is a HARD bound never exceeded.
+	// Worker pool size. AUTO (MaxParallelHosts==0) starts from the parallelHostWorkers
+	// ceiling; an explicit MaxParallelHosts is honored AS-IS with NO arbitrary cap
+	// (operator asked for it). Clamp to the host count. RAM is the ONLY hard bound —
+	// each worker is a full nuclei process, so memWorkerCap prevents OOM; when it has
+	// to override an explicit request, say so (it's memory, not an arbitrary limit).
 	workers := parallelHostWorkers
-	if cfg.MaxParallelHosts > 0 && cfg.MaxParallelHosts < workers {
+	if cfg.MaxParallelHosts > 0 {
 		workers = cfg.MaxParallelHosts
 	}
 	if workers > total {
@@ -544,6 +546,9 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 		workers = 1
 	}
 	if mc := memWorkerCap(); mc < workers {
+		if cfg.MaxParallelHosts > 0 && progress != nil {
+			progress(0, fmt.Sprintf("nuclei · per-host: requested %d hosts, capped to %d for available memory (not an arbitrary limit — free RAM to go higher)", workers, mc))
+		}
 		workers = mc
 	}
 	// Aggregate ceiling — AUTO only. When the operator did NOT set MaxParallelHosts,

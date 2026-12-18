@@ -251,8 +251,8 @@ func (h *Handler) AdvancedWebRun(w http.ResponseWriter, r *http.Request) {
 	if v, err := strconv.Atoi(r.FormValue("nuclei_per_host_concurrency")); err == nil && v >= 1 && v <= 50 {
 		cfg.NucleiPerHostConcurrency = v
 	}
-	if v, err := strconv.Atoi(r.FormValue("nuclei_max_parallel_hosts")); err == nil && v >= 1 && v <= 50 {
-		cfg.NucleiMaxParallelHosts = v
+	if v, err := strconv.Atoi(r.FormValue("nuclei_max_parallel_hosts")); err == nil && v >= 1 {
+		cfg.NucleiMaxParallelHosts = v // no arbitrary cap — RAM is the only bound
 	}
 	if v, err := strconv.Atoi(r.FormValue("httpx_concurrency")); err == nil && v >= 1 && v <= 1000 {
 		cfg.HTTPXConcurrency = v

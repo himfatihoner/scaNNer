@@ -175,8 +175,8 @@ func parseNucleiForm(r *http.Request) nucleiConfig {
 		}
 	}
 	if v := strings.TrimSpace(r.FormValue("max_parallel_hosts")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 50 {
-			cfg.MaxParallelHosts = n
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			cfg.MaxParallelHosts = n // no arbitrary cap — RAM (memWorkerCap) is the only bound
 		}
 	}
 	if v := strings.TrimSpace(r.FormValue("per_host_timeout")); v != "" {

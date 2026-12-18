@@ -418,6 +418,7 @@
         {{template "nuclei_results_inner" (dict
             "Results" $data.Results "Scan" $.Scan
             "Truncated" $data.Truncated "TruncateReason" $data.TruncateReason
+            "Targets" $data.Targets "Unreachable" $data.Unreachable
             "TotalFindings" (index $stageMeta "nuclei_count")
             "CriticalCount" (index $stageMeta "nuclei_critical")
             "HighCount" (index $stageMeta "nuclei_high")

@@ -28,6 +28,9 @@
     </div>
 </div>
 {{end}}
+{{if .Targets}}
+<p class="text-[11px] text-dark-400 mb-3">{{T "Nuclei ran on"}} <span class="mono text-dark-200">{{.Targets}}</span> {{T "target(s)"}}{{if .Unreachable}} · <span class="mono text-warning">{{.Unreachable}}</span> {{T "unreachable (not scanned)"}}{{end}}</p>
+{{end}}
 <!-- Severity summary — shared template from _severity.html -->
 {{template "severity_summary" (dict
     "Total" .TotalFindings

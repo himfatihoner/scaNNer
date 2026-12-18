@@ -251,6 +251,8 @@ func (h *Handler) NucleiResults(w http.ResponseWriter, r *http.Request) {
 	data["Results"] = result.Results
 	data["Truncated"] = result.Truncated
 	data["TruncateReason"] = result.TruncateReason
+	data["Targets"] = result.Targets
+	data["Unreachable"] = result.Unreachable
 	data["CriticalCount"] = critical
 	data["HighCount"] = high
 	data["MediumCount"] = medium

@@ -81,6 +81,13 @@ type ScanResult struct {
 	// TruncateReason is an operator-facing explanation + remedy when
 	// Truncated is true.
 	TruncateReason string `json:"truncate_reason,omitempty"`
+	// Targets is how many targets nuclei actually ran on (after the reachability
+	// preflight). Unreachable is how many were dropped by that preflight and never
+	// scanned. Set once in Scan() BEFORE any display-capping, so the UI can report
+	// "ran on N targets (K unreachable)" even when the per-target Results slice is
+	// truncated for rendering.
+	Targets     int `json:"targets,omitempty"`
+	Unreachable int `json:"unreachable,omitempty"`
 }
 
 // defaultNucleiMaxDuration is the fallback wall-clock cap when
@@ -246,23 +253,32 @@ func Scan(ctx context.Context, urls []string, cfg ScanConfig, progress ProgressF
 		urls = live
 	}
 	if len(urls) == 0 {
-		return &ScanResult{Results: deadRows}
+		return &ScanResult{Results: deadRows, Unreachable: len(deadRows)}
 	}
 
 	// Opt-in technology-aware tagging: group targets by their detected stack and
 	// run one nuclei process per group with that stack's tags (+ a generic
 	// baseline). Takes precedence over parallel-host mode (grouping already spawns
 	// multiple processes). Off (empty map) = unchanged behaviour.
-	if len(cfg.TagsByTarget) > 0 {
-		return scanByTechTags(ctx, urls, cfg, progress, partial, deadRows)
+	var res *ScanResult
+	switch {
+	case len(cfg.TagsByTarget) > 0:
+		res = scanByTechTags(ctx, urls, cfg, progress, partial, deadRows)
+	case cfg.ParallelHosts:
+		// Opt-in parallel-host mode: scan hosts concurrently.
+		res = scanParallelHosts(ctx, urls, cfg, progress, partial, deadRows)
+	default:
+		res = scanBatched(ctx, urls, cfg, progress, partial, deadRows)
 	}
-
-	// Opt-in parallel-host mode: scan hosts concurrently with a divided budget.
-	if cfg.ParallelHosts {
-		return scanParallelHosts(ctx, urls, cfg, progress, partial, deadRows)
+	if res == nil {
+		res = &ScanResult{}
 	}
-
-	return scanBatched(ctx, urls, cfg, progress, partial, deadRows)
+	// How many targets nuclei ran on vs. were dropped unreachable — set here so it
+	// reflects the real post-preflight counts regardless of which path ran or any
+	// later display-capping of Results. (urls was reassigned to the live set above.)
+	res.Targets = len(urls)
+	res.Unreachable = len(deadRows)
+	return res
 }
 
 // scanBatched runs the default sequential-batch sweep: small sets as one nuclei

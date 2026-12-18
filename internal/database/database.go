@@ -415,6 +415,16 @@ func (d *DB) migrate() error {
 		data         TEXT NOT NULL,
 		updated_at   DATETIME NOT NULL
 	)`)
+	// asset_search_cache — the /assets search/ports/tech/IP/live/related/people
+	// index, persisted so a process restart hydrates it instead of re-parsing every
+	// scan result (the "assets page takes minutes" symptom). Mirrors
+	// vuln_index_cache; one row per workspace.
+	d.Exec(`CREATE TABLE IF NOT EXISTS asset_search_cache (
+		workspace_id TEXT PRIMARY KEY,
+		fingerprint  TEXT NOT NULL,
+		data         TEXT NOT NULL,
+		updated_at   DATETIME NOT NULL
+	)`)
 	// scan_vuln_index — per-scan extracted vulnerabilities, so the workspace
 	// index build is INCREMENTAL: a scan's (large) result blob is walked at most
 	// once ever, and every rebuild after a scan is added/deleted/finished just
@@ -916,6 +926,33 @@ func (d *DB) SaveVulnIndexCache(workspaceID, fingerprint, data string) error {
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT(workspace_id) DO UPDATE SET fingerprint=excluded.fingerprint, data=excluded.data, updated_at=excluded.updated_at`,
 		workspaceID, fingerprint, data, time.Now())
+	return err
+}
+
+// SaveAssetSearchCache / LoadAssetSearchCache / DeleteAssetSearchCache persist the
+// /assets search index (ports/tech/IP/live/related/people) so a restart hydrates
+// it instead of re-parsing every scan result. Mirrors the vuln-index-cache trio.
+func (d *DB) SaveAssetSearchCache(workspaceID, fingerprint, data string) error {
+	_, err := d.Exec(`INSERT INTO asset_search_cache (workspace_id, fingerprint, data, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(workspace_id) DO UPDATE SET fingerprint=excluded.fingerprint, data=excluded.data, updated_at=excluded.updated_at`,
+		workspaceID, fingerprint, data, time.Now())
+	return err
+}
+
+func (d *DB) LoadAssetSearchCache(workspaceID string) (fingerprint, data string, ok bool) {
+	var row struct {
+		Fingerprint string `db:"fingerprint"`
+		Data        string `db:"data"`
+	}
+	if err := d.Get(&row, `SELECT fingerprint, data FROM asset_search_cache WHERE workspace_id = ?`, workspaceID); err != nil {
+		return "", "", false
+	}
+	return row.Fingerprint, row.Data, true
+}
+
+func (d *DB) DeleteAssetSearchCache(workspaceID string) error {
+	_, err := d.Exec(`DELETE FROM asset_search_cache WHERE workspace_id = ?`, workspaceID)
 	return err
 }
 

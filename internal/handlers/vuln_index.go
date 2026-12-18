@@ -833,6 +833,7 @@ func (h *Handler) invalidateWorkspaceIndexes(workspaceID string) {
 	assetSearchMu.Lock()
 	delete(assetSearchCache, workspaceID)
 	assetSearchMu.Unlock()
+	_ = h.db.DeleteAssetSearchCache(workspaceID)
 }
 
 // isInfoSev reports whether a severity string is the genuine "info" class

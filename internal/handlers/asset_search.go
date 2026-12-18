@@ -290,19 +290,43 @@ func (h *Handler) getAssetSearchBlob(workspaceID string, liteScans []models.Scan
 	}
 	assetSearchMu.Unlock()
 
-	if needsBuild {
-		// Snapshot the scan id/module list for the builder (cheap fields only).
-		// RUNNING scans are included too so the assets page reflects the
-		// services/technologies detected SO FAR, live — each visit re-reads the
-		// scan's flushed partial result.
-		ids := make([][2]string, 0, len(liteScans))
-		for _, s := range liteScans {
-			if s.Status == models.ScanDone || s.Status == models.ScanCancelled || s.Status == models.ScanRunning {
-				ids = append(ids, [2]string{s.ID, s.Module})
-			}
-		}
-		go h.buildAssetSearchIndex(workspaceID, fp, setFP, ids)
+	if !needsBuild {
+		return current
 	}
+
+	// Cold cache (process restart) or stale. Before the slow full re-parse of
+	// every scan result, try the PERSISTED index — if it was built from the same
+	// scan set (fingerprint match), hydrate it instantly. This is what stops the
+	// assets page re-parsing every result on every restart.
+	if dbFp, dbData, ok := h.db.LoadAssetSearchCache(workspaceID); ok && dbFp == fp && dbData != "" {
+		var p persistedSearchIndex
+		if json.Unmarshal([]byte(dbData), &p) == nil {
+			assetSearchMu.Lock()
+			idx.blob, idx.ports, idx.portsFull = p.Blob, p.Ports, p.PortsFull
+			idx.related, idx.tech, idx.ips = p.Related, p.Tech, p.IPs
+			idx.live, idx.redirect, idx.people = p.Live, p.Redirect, p.People
+			idx.fingerprint, idx.setFP, idx.lastBuild = fp, setFP, time.Now()
+			idx.ready, idx.building = true, false
+			hydrated := idx.blob
+			assetSearchMu.Unlock()
+			if hydrated == nil {
+				hydrated = map[string]string{}
+			}
+			return hydrated
+		}
+	}
+
+	// Nothing usable persisted (first ever build, or scans changed) — rebuild in
+	// the background and serve the stale set meanwhile. RUNNING scans are included
+	// so the page reflects services/tech detected SO FAR; each visit re-reads the
+	// scan's flushed partial result.
+	ids := make([][2]string, 0, len(liteScans))
+	for _, s := range liteScans {
+		if s.Status == models.ScanDone || s.Status == models.ScanCancelled || s.Status == models.ScanRunning {
+			ids = append(ids, [2]string{s.ID, s.Module})
+		}
+	}
+	go h.buildAssetSearchIndex(workspaceID, fp, setFP, ids)
 	return current
 }
 
@@ -597,6 +621,32 @@ func (h *Handler) buildAssetSearchIndex(workspaceID, fp, setFP string, ids [][2]
 	idx.ready = true
 	idx.building = false
 	assetSearchMu.Unlock()
+
+	// Persist the built index so a process restart HYDRATES it (see
+	// getAssetSearchBlob) instead of re-parsing every scan result — the fix for
+	// "/assets takes minutes after every restart". Keyed by the same fingerprint
+	// the hydrate path checks.
+	if data, err := json.Marshal(persistedSearchIndex{
+		Blob: blob, Ports: ports, PortsFull: portsFull, Related: related,
+		Tech: tech, IPs: ips, Live: liveByAsset, Redirect: redirectByAsset, People: people,
+	}); err == nil {
+		_ = h.db.SaveAssetSearchCache(workspaceID, fp, string(data))
+	}
+}
+
+// persistedSearchIndex is the on-disk (DB) form of wsSearchIndex's data maps —
+// everything the /assets page reads, minus the in-memory-only control fields
+// (ready/building/lastBuild). Serialized to asset_search_cache on every build.
+type persistedSearchIndex struct {
+	Blob      map[string]string
+	Ports     map[string]string
+	PortsFull map[string]string
+	Related   map[string][]string
+	Tech      map[string][]string
+	IPs       map[string][]string
+	Live      map[string]int
+	Redirect  map[string]string
+	People    map[string][]Person
 }
 
 // getAssetRelated returns the per-asset resolution cross-reference (IP→hosts /

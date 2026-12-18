@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -2348,13 +2349,50 @@ const consoleLogCap = 200_000
 // flusher, so no write path can silently drop console history — the bug that
 // left advancedweb/concurtest/paramdisc/smbenum with an empty console AND an
 // empty "Commands run" panel.
+// consoleDedup collapses consecutive console lines that differ ONLY in numbers
+// (the "shape" after stripping digits) — e.g. the per-host "scanning a,b · 3/49
+// done", "… 4/49 …", … status ticks — into a single line, so a long parallel
+// scan doesn't flood the console with thousands of near-identical rows. The live
+// progress bar still shows the current numbers; command ("$ ") lines are never
+// collapsed; a line whose shape actually changes (new hosts, a new phase, a
+// warning) is kept. Cleared per scan in FinishScan.
+var (
+	consoleDedupMu   sync.Mutex
+	consoleDedupLast = map[string]string{}
+	consoleDigitsRE  = regexp.MustCompile(`[0-9]+`)
+)
+
+func consoleShape(s string) string { return consoleDigitsRE.ReplaceAllString(s, "") }
+
+// ClearConsoleDedup drops a scan's dedup state (called when the scan finishes so
+// the map doesn't grow unbounded across the process lifetime).
+func (d *DB) ClearConsoleDedup(id string) {
+	consoleDedupMu.Lock()
+	delete(consoleDedupLast, id)
+	consoleDedupMu.Unlock()
+}
+
 func (d *DB) appendConsoleLog(id string, msgs []string) {
+	consoleDedupMu.Lock()
+	last := consoleDedupLast[id]
 	lines := make([]string, 0, len(msgs))
 	for _, m := range msgs {
-		if strings.TrimSpace(m) != "" {
-			lines = append(lines, m)
+		if strings.TrimSpace(m) == "" {
+			continue
 		}
+		if strings.HasPrefix(m, "$ ") { // command crumbs: always kept + mirrored to Commands
+			lines = append(lines, m)
+			continue
+		}
+		if sh := consoleShape(m); sh == last {
+			continue // numbers-only change from the previous line → collapse the flood
+		} else {
+			last = sh
+		}
+		lines = append(lines, m)
 	}
+	consoleDedupLast[id] = last
+	consoleDedupMu.Unlock()
 	if len(lines) == 0 {
 		return
 	}

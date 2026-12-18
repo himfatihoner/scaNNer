@@ -2071,6 +2071,8 @@ func (h *Handler) BeginScan(scanID string, opts *shared.HTTPOptions) *shared.HTT
 // Previously this Read→Write sequence was TOCTOU-racy and would flip a
 // freshly-cancelled scan back to done.
 func (h *Handler) FinishScan(scanID string) {
+	// Drop the console-dedup state for this scan (bounded map hygiene).
+	h.db.ClearConsoleDedup(scanID)
 	// If the connectivity monitor paused this scan, stamp 'paused' (preserving
 	// the partial result for resume) instead of finalizing it as done/error.
 	if h.scanMgr.WasPaused(scanID) {

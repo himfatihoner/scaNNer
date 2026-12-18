@@ -78,6 +78,13 @@ type nucleiConfig struct {
 	// ParallelHosts (opt-in checkbox): scan hosts in parallel (N at a time) with
 	// the network budget divided across the workers. Persisted so Restart replays it.
 	ParallelHosts bool `json:"parallel_hosts,omitempty"`
+	// Per-host-mode tuning (only meaningful when ParallelHosts is on). 0 = auto:
+	// PerHostConcurrency → nuclei -c per host (default perHostConc); MaxParallelHosts
+	// → how many hosts scan at once (auto = RAM/aggregate-bounded); PerHostTimeout →
+	// each host's wall-clock cap in MINUTES. Persisted so Restart replays them.
+	PerHostConcurrency int `json:"per_host_concurrency,omitempty"`
+	MaxParallelHosts   int `json:"max_parallel_hosts,omitempty"`
+	PerHostTimeout     int `json:"per_host_timeout,omitempty"`
 	// TechTargeted (opt-in checkbox): tag each target with nuclei tags for its
 	// detected technology stack (from this workspace's already-detected techs) so
 	// nuclei runs the relevant templates per host (+ a generic baseline) instead of
@@ -159,6 +166,22 @@ func parseNucleiForm(r *http.Request) nucleiConfig {
 	if v := strings.TrimSpace(r.FormValue("concurrency")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			cfg.Concurrency = n
+		}
+	}
+	// Per-host-mode tuning (bounded so a typo can't set a pathological value).
+	if v := strings.TrimSpace(r.FormValue("per_host_concurrency")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 50 {
+			cfg.PerHostConcurrency = n
+		}
+	}
+	if v := strings.TrimSpace(r.FormValue("max_parallel_hosts")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 50 {
+			cfg.MaxParallelHosts = n
+		}
+	}
+	if v := strings.TrimSpace(r.FormValue("per_host_timeout")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 240 {
+			cfg.PerHostTimeout = n
 		}
 	}
 	return cfg
@@ -392,10 +415,13 @@ func buildNucleiScanConfig(cfg nucleiConfig, settings models.AppSettings, opts *
 		UpdateTemplates:  cfg.UpdateTemplates,
 		DAST:             cfg.DAST,
 		AutomaticScan:    cfg.AutomaticScan,
-		ParallelHosts:    cfg.ParallelHosts,
-		FollowRedirects:  cfg.FollowRedirects,
-		SNIHost:          cfg.SNIHost,
-		Opts:             opts,
+		ParallelHosts:      cfg.ParallelHosts,
+		PerHostConcurrency: cfg.PerHostConcurrency,
+		MaxParallelHosts:   cfg.MaxParallelHosts,
+		MaxDuration:        time.Duration(cfg.PerHostTimeout) * time.Minute,
+		FollowRedirects:    cfg.FollowRedirects,
+		SNIHost:            cfg.SNIHost,
+		Opts:               opts,
 	}
 	if opts != nil {
 		scanCfg.CustomHeaders = opts.Headers

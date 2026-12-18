@@ -1197,6 +1197,8 @@ func Scan(cfg Config, opts *shared.HTTPOptions, concurrency int, cveLookup CVELo
 		// across the active workers.
 		if cfg.NucleiPerHost {
 			nucleiCfg.ParallelHosts = true
+			nucleiCfg.PerHostConcurrency = cfg.NucleiPerHostConcurrency
+			nucleiCfg.MaxParallelHosts = cfg.NucleiMaxParallelHosts
 			if cfg.NucleiPerHostTimeout > 0 {
 				nucleiCfg.MaxDuration = time.Duration(cfg.NucleiPerHostTimeout) * time.Minute
 			}

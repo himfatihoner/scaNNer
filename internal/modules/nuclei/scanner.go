@@ -161,12 +161,18 @@ type ScanConfig struct {
 	DAST             bool     // -dast — enables the fuzz/DAST template set
 	AutomaticScan    bool     // -as — auto-select templates from wappalyzer stack detection
 	// ParallelHosts (opt-in) switches from the default sequential-batch sweep to
-	// a worker pool that scans up to parallelHostWorkers hosts CONCURRENTLY, each
-	// its own nuclei process. To keep total network load at the SAME level the
-	// operator configured for a single scan, the rate-limit / concurrency /
-	// bulk-size budget is DIVIDED across the active workers (see scanParallelHosts).
-	// Off = the exact original behaviour.
+	// a worker pool that scans multiple hosts CONCURRENTLY, each its own nuclei
+	// process. Each host gets a fixed usable budget (see perHostConc/Rate/Bulk);
+	// the worker count is bounded by RAM + an aggregate ceiling (see
+	// scanParallelHosts). Off = the exact original batch behaviour.
 	ParallelHosts bool
+	// PerHostConcurrency overrides the per-host nuclei -c in ParallelHosts mode
+	// (0 = default perHostConc). Higher = each host finishes faster but fewer hosts
+	// run at once (aggregate stays bounded). MaxParallelHosts caps how many hosts
+	// scan at once (0 = auto: bounded by RAM + the aggregate ceiling). Both only
+	// apply when ParallelHosts is set.
+	PerHostConcurrency int
+	MaxParallelHosts   int
 	// TagsByTarget (opt-in, technology-aware tagging) maps a target — keyed by
 	// its full URL AND by its bare host — to the nuclei tags that select its
 	// detected stack's templates (e.g. "iis", "wordpress"; see techtags.go). When
@@ -515,38 +521,51 @@ func scanByTechTags(ctx context.Context, urls []string, cfg ScanConfig, progress
 // updates continuously.
 func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progress ProgressFunc, partial PartialFunc, deadRows []TargetResult) *ScanResult {
 	total := len(urls)
+	// Per-host nuclei -c: operator-overridable (0 = default), bounded to a sane
+	// range. Higher = each host finishes faster but fewer run at once.
+	phConc := cfg.PerHostConcurrency
+	if phConc <= 0 {
+		phConc = perHostConc
+	}
+	if phConc > 50 {
+		phConc = 50
+	}
+	// Worker pool size. Start from the ceiling or an explicit operator cap
+	// (MaxParallelHosts), then clamp to the host count and to whatever RAM can hold
+	// — each worker is a full nuclei process, so RAM is a HARD bound never exceeded.
 	workers := parallelHostWorkers
+	if cfg.MaxParallelHosts > 0 && cfg.MaxParallelHosts < workers {
+		workers = cfg.MaxParallelHosts
+	}
 	if workers > total {
 		workers = total
 	}
 	if workers < 1 {
 		workers = 1
 	}
-	// RAM cap: each worker is a SEPARATE nuclei process that loads the full
-	// template set (~hundreds of MB). Bound the pool to what MemAvailable can hold
-	// so a tight box backs off instead of OOMing.
 	if mc := memWorkerCap(); mc < workers {
 		workers = mc
 	}
-	// Aggregate cap: each host gets a fixed, usable budget (perHostConc) — NOT the
-	// total ÷workers, which starved hosts to concurrency 1 and made completions
-	// crawl. Bound the worker count so aggregate concurrency (workers × perHostConc)
-	// stays within perHostAggFactor × the batch concurrency budget. This scales
-	// with the machine (a higher calibrated/aggressive budget → more workers) while
-	// keeping load bounded so we don't DoS ourselves/the target into false
-	// negatives. Coverage is unchanged.
-	batchConc := cfg.Concurrency
-	if batchConc <= 0 {
-		batchConc = 25 // nuclei -c default
-	}
-	if aggCap := (batchConc * perHostAggFactor) / perHostConc; aggCap >= 1 && aggCap < workers {
-		workers = aggCap
+	// Aggregate ceiling — AUTO only. When the operator did NOT set MaxParallelHosts,
+	// bound the pool so aggregate concurrency (workers × phConc) stays within
+	// perHostAggFactor × the batch concurrency budget: this avoids both starving
+	// hosts (the old ÷workers→conc-1 bug) and DoSing ourselves/the target into false
+	// negatives. When the operator DID set a max, honor it (they own the load; RAM
+	// still bounds it). Coverage is identical either way — only speed changes.
+	if cfg.MaxParallelHosts <= 0 {
+		batchConc := cfg.Concurrency
+		if batchConc <= 0 {
+			batchConc = 25 // nuclei -c default
+		}
+		if aggCap := (batchConc * perHostAggFactor) / phConc; aggCap >= 1 && aggCap < workers {
+			workers = aggCap
+		}
 	}
 	base := cfg
 	base.ParallelHosts = false   // workers run the ordinary single-chunk path
 	base.UpdateTemplates = false // done once below, not per worker
 	base.RateLimit = perHostRate
-	base.Concurrency = perHostConc
+	base.Concurrency = phConc
 	base.BulkSize = perHostBulk
 	// Each worker scans a single host, so this is a TRUE per-host time budget: a
 	// stuck host is killed at this cap and the pool continues with the rest.

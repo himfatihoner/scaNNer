@@ -15,7 +15,7 @@
             <div class="flex items-center justify-between gap-3 mb-2">
                 <div class="min-w-0 flex-1">
                     <p class="text-sm font-semibold text-white">{{T "Scan in progress"}}</p>
-                    <p id="progressMsg" role="status" aria-live="polite" class="text-xs text-dark-400 mt-0.5 truncate" title="">{{T "Initializing — first results in a few seconds"}}</p>
+                    <p id="progressMsg" role="status" aria-live="polite" class="text-xs text-dark-400 mt-0.5 break-all" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden" title="">{{T "Initializing — first results in a few seconds"}}</p>
                 </div>
                 <form action="/scans/stop/" method="POST" onsubmit="return confirm('{{T "Stop this scan and abort all in-flight requests?"}}')">
                     <input type="hidden" name="id" value="{{.Scan.ID}}">

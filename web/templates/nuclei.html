@@ -103,7 +103,7 @@
                         <input type="checkbox" name="parallel_hosts" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500">
                         <div>
                             <p class="text-xs font-medium text-dark-200">{{T `Parallel host scanning`}}</p>
-                            <p class="text-[11px] text-dark-500 mt-0.5">{{T `Scan up to 50 hosts at once instead of one batch at a time. The rate limit & concurrency above are split across the parallel hosts, so total network load stays the same — it just finishes many-host scans faster. Costs more CPU/RAM (one nuclei process per parallel host).`}}</p>
+                            <p class="text-[11px] text-dark-500 mt-0.5">{{T `Scan hosts in parallel — one nuclei process per host instead of one 10-host batch at a time. Each host gets its own usable concurrency + time budget (a stuck host is killed without starving the others), and the live line shows which hosts are being scanned right now. The worker pool is auto-capped to available memory. Heavier (each process reloads templates) but same coverage — faster per-host completion.`}}</p>
                         </div>
                     </label>
 

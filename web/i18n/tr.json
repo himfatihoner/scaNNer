@@ -3196,5 +3196,6 @@
   "Per-host timeout (minutes)": "Host-başına süre (dakika)",
   "Nuclei ran on": "Nuclei şu kadar hedefte çalıştı:",
   "target(s)": "hedef",
-  "unreachable (not scanned)": "erişilemedi (taranmadı)"
+  "unreachable (not scanned)": "erişilemedi (taranmadı)",
+  "Scan hosts in parallel — one nuclei process per host instead of one 10-host batch at a time. Each host gets its own usable concurrency + time budget (a stuck host is killed without starving the others), and the live line shows which hosts are being scanned right now. The worker pool is auto-capped to available memory. Heavier (each process reloads templates) but same coverage — faster per-host completion.": "Hostları paralel tara — 10'luk batch yerine her host için ayrı nuclei süreci. Her host kendi kullanılabilir concurrency + süre bütçesini alır (takılan host diğerlerini aç bırakmadan kesilir) ve canlı satır o an hangi hostların tarandığını gösterir. Worker havuzu kullanılabilir belleğe göre otomatik sınırlanır. Daha ağırdır (her süreç template setini yeniden yükler) ama kapsam aynı — host-başına daha hızlı tamamlanır."
 }

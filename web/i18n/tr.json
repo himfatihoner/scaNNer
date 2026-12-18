@@ -3201,5 +3201,7 @@
   "Per-host concurrency": "Host-başına concurrency",
   "Max parallel hosts": "Maks. paralel host",
   "Per-host timeout (min)": "Host-başına süre (dk)",
-  "Only for Parallel host scanning. Approx. total concurrency": "Yalnızca Paralel host taramada. Yaklaşık toplam eşzamanlı"
+  "Only for Parallel host scanning. Approx. total concurrency": "Yalnızca Paralel host taramada. Yaklaşık toplam eşzamanlı",
+  "Approx. total concurrency": "Yaklaşık toplam eşzamanlı",
+  "(bounded for network safety)": "(ağ güvenliği için sınırlı)"
 }

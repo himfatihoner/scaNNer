@@ -379,6 +379,7 @@
                                         </div>
                                     </div>
                                     <div>
+                                        <div id="awNucleiLevel">
                                         <label class="block text-[10px] uppercase text-dark-500 mb-1.5">{{T "Aggressiveness"}}</label>
                                         <div class="flex flex-wrap gap-1.5">
                                             {{range $lvl := list "polite" "normal" "aggressive"}}
@@ -389,14 +390,16 @@
                                             {{end}}
                                         </div>
                                         <p class="text-[10px] text-dark-500 mt-1">{{T "Sets nuclei rate-limit · concurrency · bulk-size together (polite 25/10/10 · normal 150/25/25 · aggressive 500/50/50)."}}</p>
+                                        </div>
                                         <label class="flex items-start gap-2 cursor-pointer mt-3">
                                             <input type="checkbox" name="nuclei_tech_targeted" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500" onclick="event.stopPropagation()">
                                             <span class="text-[11px] text-dark-300">{{T "Technology-targeted templates"}}<span class="block text-[10px] text-dark-500">{{T "Tag each host with its detected stack (from this suite's Tech Detection stage) so nuclei runs the relevant templates per host (e.g. -tags iis / wordpress) plus a generic baseline. Faster and less noisy. Needs the Tech Detection stage enabled."}}</span></span>
                                         </label>
                                         <label class="flex items-start gap-2 cursor-pointer mt-3">
-                                            <input type="checkbox" name="nuclei_per_host" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500" onclick="event.stopPropagation()">
+                                            <input type="checkbox" name="nuclei_per_host" onchange="awNucleiModeToggle()" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500" onclick="event.stopPropagation()">
                                             <span class="text-[11px] text-dark-300">{{T "Per-host mode (live host visibility + per-host timeout)"}}<span class="block text-[10px] text-dark-500">{{T "Run nuclei one process per host instead of 10-at-a-time batches: the live line shows which host(s) are scanning now, each host gets its OWN time budget (a stuck host is killed without starving the others), and slow hosts are isolated. Heavier — each process reloads the template set — so the worker pool is auto-capped to available memory."}}</span></span>
                                         </label>
+                                        <div id="awNucleiPerHostFields" class="hidden">
                                         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2 pl-6">
                                             <div class="flex items-center gap-2">
                                                 <label class="text-[10px] text-dark-400">{{T "Per-host concurrency"}}</label>
@@ -411,6 +414,19 @@
                                                 <input type="number" name="nuclei_per_host_timeout" min="1" max="240" placeholder="45" class="w-20 px-2 py-1 text-[11px] rounded border border-dark-600 bg-dark-800 text-dark-200" onclick="event.stopPropagation()">
                                             </div>
                                         </div>
+                                        </div>
+                                        <script>
+                                        // Mode-specific knobs: batch shows Aggressiveness, per-host shows the per-host fields.
+                                        function awNucleiModeToggle(){
+                                            var ph=document.querySelector('[name=nuclei_per_host]');
+                                            var on=ph&&ph.checked;
+                                            var lvl=document.getElementById('awNucleiLevel');
+                                            var phf=document.getElementById('awNucleiPerHostFields');
+                                            if(lvl) lvl.classList.toggle('hidden', on);
+                                            if(phf) phf.classList.toggle('hidden', !on);
+                                        }
+                                        awNucleiModeToggle();
+                                        </script>
                                     </div>
                                 </div>
                             </details>

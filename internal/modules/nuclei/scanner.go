@@ -137,10 +137,17 @@ const parallelHostWorkers = 50
 // them too high only risks our-side timeouts / target throttling (false
 // negatives), which the aggregate cap exists to prevent.
 const (
-	perHostConc      = 10 // templates run concurrently PER HOST
-	perHostRate      = 75 // requests/sec PER HOST
-	perHostBulk      = 10 // hosts-per-template batch PER HOST
-	perHostAggFactor = 6  // aggregate concurrency ceiling = this × the batch concurrency budget (operator opted into the heavier mode)
+	perHostConc = 10 // default templates run concurrently PER HOST (operator-overridable)
+	perHostRate = 75 // default requests/sec PER HOST
+	perHostBulk = 10 // hosts-per-template batch PER HOST
+	// Fixed aggregate NETWORK ceilings for per-host mode. Per-host mode has NO
+	// aggressiveness level (it's controlled by the per-host fields), so these are
+	// absolute: total concurrent connections (workers × per-host conc) and total
+	// req/s (workers × per-host rate) across ALL workers are bounded to these — a
+	// high host count can't saturate the uplink / conntrack and knock the box
+	// offline. ~= the known-safe auto load (15 hosts × 10/75).
+	perHostMaxAggConc = 150
+	perHostMaxAggRate = 1200
 )
 
 type ProgressFunc func(done int, msg string)
@@ -521,8 +528,7 @@ func scanByTechTags(ctx context.Context, urls []string, cfg ScanConfig, progress
 // updates continuously.
 func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progress ProgressFunc, partial PartialFunc, deadRows []TargetResult) *ScanResult {
 	total := len(urls)
-	// Per-host nuclei -c: operator-overridable (0 = default), bounded to a sane
-	// range. Higher = each host finishes faster but fewer run at once.
+	// Per-host nuclei -c / -rl: operator-overridable (0 = default), sane range.
 	phConc := cfg.PerHostConcurrency
 	if phConc <= 0 {
 		phConc = perHostConc
@@ -530,14 +536,25 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	if phConc > 50 {
 		phConc = 50
 	}
-	// Worker pool size. AUTO (MaxParallelHosts==0) starts from the parallelHostWorkers
-	// ceiling; an explicit MaxParallelHosts is honored AS-IS with NO arbitrary cap
-	// (operator asked for it). Clamp to the host count. RAM is the ONLY hard bound —
-	// each worker is a full nuclei process, so memWorkerCap prevents OOM; when it has
-	// to override an explicit request, say so (it's memory, not an arbitrary limit).
+	phRate := perHostRate
+
+	// Aggregate NETWORK ceilings — the real safety. Total concurrent connections
+	// (workers × phConc) and total request rate (workers × phRate) are what
+	// saturate the host's uplink / conntrack table; left unbounded at a high host
+	// count they took the box's internet DOWN. Bound BOTH, always — fixed absolute
+	// ceilings (per-host mode has no aggressiveness level; it's driven by the
+	// per-host fields, so the safety can't be level-derived).
+	maxAggConc := perHostMaxAggConc
+	maxAggRate := perHostMaxAggRate
+
+	// Worker pool size. An explicit MaxParallelHosts sets PARALLELISM (how many
+	// hosts show as scanning) with no arbitrary cap; AUTO derives it from the
+	// aggregate ceiling at full per-host conc. RAM (memWorkerCap) is a hard bound.
 	workers := parallelHostWorkers
 	if cfg.MaxParallelHosts > 0 {
 		workers = cfg.MaxParallelHosts
+	} else if w := maxAggConc / phConc; w >= 1 && w < workers {
+		workers = w
 	}
 	if workers > total {
 		workers = total
@@ -547,31 +564,33 @@ func scanParallelHosts(ctx context.Context, urls []string, cfg ScanConfig, progr
 	}
 	if mc := memWorkerCap(); mc < workers {
 		if cfg.MaxParallelHosts > 0 && progress != nil {
-			progress(0, fmt.Sprintf("nuclei · per-host: requested %d hosts, capped to %d for available memory (not an arbitrary limit — free RAM to go higher)", workers, mc))
+			progress(0, fmt.Sprintf("nuclei · per-host: requested %d hosts, capped to %d for available memory", workers, mc))
 		}
 		workers = mc
 	}
-	// Aggregate ceiling — AUTO only. When the operator did NOT set MaxParallelHosts,
-	// bound the pool so aggregate concurrency (workers × phConc) stays within
-	// perHostAggFactor × the batch concurrency budget: this avoids both starving
-	// hosts (the old ÷workers→conc-1 bug) and DoSing ourselves/the target into false
-	// negatives. When the operator DID set a max, honor it (they own the load; RAM
-	// still bounds it). Coverage is identical either way — only speed changes.
-	if cfg.MaxParallelHosts <= 0 {
-		batchConc := cfg.Concurrency
-		if batchConc <= 0 {
-			batchConc = 25 // nuclei -c default
-		}
-		if aggCap := (batchConc * perHostAggFactor) / phConc; aggCap >= 1 && aggCap < workers {
-			workers = aggCap
-		}
+
+	// SAFETY (always): throttle each host's budget so the AGGREGATE stays within the
+	// network ceilings regardless of worker count — THIS is what stops a big host
+	// count from saturating the uplink and knocking the box offline. Many workers →
+	// each gentler; few workers → each full speed. The scan still covers every
+	// target + template; only per-host speed changes.
+	if c := maxAggConc / workers; c >= 1 && c < phConc {
+		phConc = c
 	}
+	if r := maxAggRate / workers; r >= 1 && r < phRate {
+		phRate = r
+	}
+	phBulk := perHostBulk
+	if phBulk > phConc {
+		phBulk = phConc
+	}
+
 	base := cfg
 	base.ParallelHosts = false   // workers run the ordinary single-chunk path
 	base.UpdateTemplates = false // done once below, not per worker
-	base.RateLimit = perHostRate
+	base.RateLimit = phRate
 	base.Concurrency = phConc
-	base.BulkSize = perHostBulk
+	base.BulkSize = phBulk
 	// Each worker scans a single host, so this is a TRUE per-host time budget: a
 	// stuck host is killed at this cap and the pool continues with the rest.
 	// Honor an explicit cfg.MaxDuration (the suite's "per-host timeout" field);

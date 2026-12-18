@@ -50,8 +50,8 @@
                         </div>
                     </div>
 
-                    <div>
-                        <label class="block text-sm text-dark-300 mb-2">{{T `Aggressiveness`}}{{template "info_icon" (T `Throughput preset: sets nuclei rate-limit + concurrency + bulk-size together. Polite = slow & quiet for fragile targets; Normal = balanced default; Aggressive = loud & fast.`)}}</label>
+                    <div id="nucleiLevelSection">
+                        <label class="block text-sm text-dark-300 mb-2">{{T `Aggressiveness`}}{{template "info_icon" (T `Throughput preset: sets nuclei rate-limit + concurrency + bulk-size together. Polite = slow & quiet for fragile targets; Normal = balanced default; Aggressive = loud & fast. Used in batch mode; per-host mode uses the per-host fields instead.`)}}</label>
                         <div class="grid grid-cols-3 gap-2">
                             <label class="flex flex-col gap-0.5 px-2.5 py-2 bg-dark-850 border border-dark-700 rounded-lg cursor-pointer has-[:checked]:border-success has-[:checked]:bg-success/10">
                                 <span class="flex items-center gap-2">
@@ -89,7 +89,7 @@
                                   class="w-full mono bg-dark-850 border border-dark-700 rounded-lg px-3 py-2 text-xs text-white placeholder-dark-600 focus:outline-none focus:border-accent-500 resize-none"></textarea>
                     </div>
 
-                    <p class="text-[11px] text-dark-500 italic">{{T `Rate limit & concurrency follow the Aggressiveness preset above (overriding global`}} <a href="/settings" class="text-accent-400 hover:underline">{{T `Settings`}}</a>).</p>
+                    <p id="nucleiPresetNote" class="text-[11px] text-dark-500 italic">{{T `Rate limit & concurrency follow the Aggressiveness preset above (overriding global`}} <a href="/settings" class="text-accent-400 hover:underline">{{T `Settings`}}</a>).</p>
 
                     <label class="flex items-start gap-3 p-3 bg-dark-850 border border-dark-700 rounded-lg cursor-pointer hover:border-accent-500/40 transition-colors">
                         <input type="checkbox" name="update_templates" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500">
@@ -100,12 +100,13 @@
                     </label>
 
                     <label class="flex items-start gap-3 p-3 bg-dark-850 border border-dark-700 rounded-lg cursor-pointer hover:border-accent-500/40 transition-colors">
-                        <input type="checkbox" name="parallel_hosts" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500">
+                        <input type="checkbox" name="parallel_hosts" onchange="nucleiModeToggle()" class="mt-0.5 rounded border-dark-600 bg-dark-800 text-accent-500">
                         <div>
                             <p class="text-xs font-medium text-dark-200">{{T `Parallel host scanning`}}</p>
                             <p class="text-[11px] text-dark-500 mt-0.5">{{T `Scan hosts in parallel — one nuclei process per host instead of one 10-host batch at a time. Each host gets its own usable concurrency + time budget (a stuck host is killed without starving the others), and the live line shows which hosts are being scanned right now. The worker pool is auto-capped to available memory. Heavier (each process reloads templates) but same coverage — faster per-host completion.`}}</p>
                         </div>
                     </label>
+                    <div id="nucleiPerHostSection" class="hidden">
                     <div class="pl-9 grid grid-cols-3 gap-3">
                         <div>
                             <label class="block text-[11px] text-dark-400 mb-1">{{T `Per-host concurrency`}}</label>
@@ -123,7 +124,8 @@
                                    class="w-full mono bg-dark-850 border border-dark-700 rounded-lg px-2 py-1.5 text-xs text-white placeholder-dark-600 focus:outline-none focus:border-accent-500">
                         </div>
                     </div>
-                    <p class="pl-9 text-[11px] text-dark-500 mt-1">{{T `Only for Parallel host scanning. Approx. total concurrency`}}: <span id="nucleiPhTotal" class="mono text-dark-300">auto</span></p>
+                    <p class="pl-9 text-[11px] text-dark-500 mt-1">{{T `Approx. total concurrency`}}: <span id="nucleiPhTotal" class="mono text-dark-300">auto</span> <span class="text-dark-600">{{T `(bounded for network safety)`}}</span></p>
+                    </div>
                     <script>
                     function nucleiPhTotal(){
                         var c=parseInt(document.querySelector('[name=per_host_concurrency]').value)||10;
@@ -131,6 +133,19 @@
                         var el=document.getElementById('nucleiPhTotal'); if(!el) return;
                         el.textContent = h>0 ? ((c*h)+' ('+h+'×'+c+')') : 'auto';
                     }
+                    // Mode-specific knobs: batch mode shows the Aggressiveness preset;
+                    // per-host mode hides it and shows the per-host fields instead.
+                    function nucleiModeToggle(){
+                        var ph=document.querySelector('[name=parallel_hosts]');
+                        var on=ph&&ph.checked;
+                        var lvl=document.getElementById('nucleiLevelSection');
+                        var note=document.getElementById('nucleiPresetNote');
+                        var phs=document.getElementById('nucleiPerHostSection');
+                        if(lvl) lvl.classList.toggle('hidden', on);
+                        if(note) note.classList.toggle('hidden', on);
+                        if(phs) phs.classList.toggle('hidden', !on);
+                    }
+                    nucleiModeToggle();
                     </script>
 
                     <label class="flex items-start gap-3 p-3 bg-dark-850 border border-dark-700 rounded-lg cursor-pointer hover:border-accent-500/40 transition-colors">

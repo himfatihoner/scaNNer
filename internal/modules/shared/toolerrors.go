@@ -137,6 +137,12 @@ func TranslateToolError(raw string) (string, bool) {
 // appended in parentheses so power users still see the original.
 func ExplainToolError(raw string) string {
 	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		// A hard failure was detected but no error text was captured (e.g. the
+		// tool exited non-zero with empty stderr). Never return "" — that becomes
+		// a blank "Error" with no explanation.
+		return "the tool failed but reported no error output — check the Console / Commands log below for the command it ran and the server log"
+	}
 	if friendly, ok := TranslateToolError(raw); ok {
 		short := raw
 		if len(short) > 200 {

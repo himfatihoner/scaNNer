@@ -2061,10 +2061,22 @@ func (d *DB) ListQueuedScans() ([]models.Scan, error) {
 	return scans, err
 }
 
+// scanErrorNoDetail is the fallback reason stored when a scan is marked error
+// with an empty message, so the results page never shows "Error" with no
+// explanation. Points the operator at where the real detail usually is.
+const scanErrorNoDetail = "Scan failed — no error detail was captured (the tool exited without a reported reason). Check the Console / Commands log below and the server log; if it coincided with a network drop, the outbound link may have been saturated."
+
 // MarkScanError stamps an error status + message on a scan row in a
 // single UPDATE. Used by the killswitch monitor when it aborts a scan
 // out-of-band of the normal completion path.
 func (d *DB) MarkScanError(id, message string) {
+	// GUARANTEE a reason: an error row with a blank message surfaces as
+	// "Error" with zero explanation (a recurring operator complaint). Any caller
+	// that passes an empty/whitespace message (e.g. a tool that failed with no
+	// captured stderr) gets a generic actionable fallback instead of a blank.
+	if strings.TrimSpace(message) == "" {
+		message = scanErrorNoDetail
+	}
 	// NOT IN ('cancelled','done','paused'): a user Stop must win over a late
 	// tool-error finalize, and an out-of-band mark (e.g. the killswitch monitor
 	// firing on a still-registered id in the FinishScan→Unregister window) must
@@ -2214,6 +2226,11 @@ func (d *DB) SetFinalProgressMsg(id, msg string) {
 }
 
 func (d *DB) FinalizeScan(id, result, msg string, status models.ScanStatus) {
+	// Never finalize an ERROR with a blank reason (surfaces as "Error" with zero
+	// explanation). A done/cancelled scan with an empty msg is fine.
+	if status == models.ScanError && strings.TrimSpace(msg) == "" {
+		msg = scanErrorNoDetail
+	}
 	// Drain any pending batched progress writes for this scan so the
 	// final UPDATE sees a consistent baseline (audit B5).
 	progressBatcher.mu.Lock()
